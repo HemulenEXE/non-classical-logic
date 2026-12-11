@@ -6,24 +6,16 @@ internal readonly record struct TrackObstacle(TrackPoint Center, double Radius);
 
 internal sealed record TrackPath(IReadOnlyList<TrackPoint> Points, double Length);
 
-/// <summary>
-/// Представляет непрерывную модель дороги с границами, препятствиями и точками
-/// начала и конца, а также выполняет генерацию трассы и поиск пути для автомобиля.
-/// </summary>
 internal sealed class TrackMap
 {
-    private const double VehicleWidth = 28;
-    private const double VehicleHalfWidth = VehicleWidth / 2;
+    public const double VehicleWidth = 28;
+    public const double VehicleLength = 46;
+    public const double VehicleHalfWidth = VehicleWidth / 2;
     private const double MaximumLateralOffset = (RoadWidth - VehicleWidth) / 2;
     private const double ObstacleRadius = 13;
     private readonly List<TrackPoint> _centerline = new();
     private readonly List<TrackObstacle> _obstacles = new();
 
-    /// <summary>
-    /// Создаёт карту заданного размера с прямой дорогой между точками А и Б.
-    /// </summary>
-    /// <param name="width">Ширина карты в условных единицах.</param>
-    /// <param name="height">Высота карты в условных единицах.</param>
     public TrackMap(double width, double height)
     {
         Width = width;
@@ -44,11 +36,25 @@ internal sealed class TrackMap
     public IReadOnlyList<TrackObstacle> Obstacles => _obstacles;
 
     /// <summary>
-    /// Генерирует извилистую дорогу и размещает на ней препятствия указанной плотности.
-    /// При необходимости убирает препятствия, мешающие проезду от А до Б.
+    /// Начальный угол направления дороги в точке А (в радианах).
     /// </summary>
-    /// <param name="obstaclePercent">Плотность препятствий в диапазоне от 0 до 40.</param>
-    /// <param name="random">Генератор случайных чисел.</param>
+    public double GetStartHeading()
+    {
+        if (_centerline.Count < 2) return 0;
+        return Math.Atan2(_centerline[1].Y - _centerline[0].Y, _centerline[1].X - _centerline[0].X);
+    }
+
+    /// <summary>
+    /// Проверяет, находится ли точка в пределах дорожного полотна.
+    /// </summary>
+    public bool IsPointOnRoad(TrackPoint point) => DistanceToCenterline(point) <= RoadHalfWidth;
+
+    /// <summary>
+    /// Проверяет, пересекает ли точка какое-либо препятствие.
+    /// </summary>
+    public bool IsPointInObstacle(TrackPoint point, double padding = 0) =>
+        _obstacles.Any(o => Distance(point, o.Center) <= o.Radius + padding);
+
     public void Generate(int obstaclePercent, Random random)
     {
         Start = new TrackPoint(RoadHalfWidth + 4, Height / 2);
@@ -85,10 +91,6 @@ internal sealed class TrackMap
         }
     }
 
-    /// <summary>
-    /// Заменяет центральную линию дороги точками пользовательского маршрута.
-    /// </summary>
-    /// <param name="drawnPoints">Точки нарисованной пользователем линии.</param>
     public void SetRoad(IEnumerable<TrackPoint> drawnPoints)
     {
         var points = new List<TrackPoint> { Start };
@@ -106,70 +108,35 @@ internal sealed class TrackMap
         _centerline.AddRange(points);
     }
 
-    /// <summary>
-    /// Перемещает точку А и начало центральной линии дороги.
-    /// </summary>
-    /// <param name="point">Новая позиция точки А.</param>
-    /// <returns><see langword="true"/>, если точка перемещена; иначе <see langword="false"/>.</returns>
     public bool MoveStart(TrackPoint point)
     {
         point = ClampToMap(point);
-        if (Distance(point, Finish) < 30)
-        {
-            return false;
-        }
-
+        if (Distance(point, Finish) < 30) return false;
         Start = point;
         _centerline[0] = point;
         return true;
     }
 
-    /// <summary>
-    /// Перемещает точку Б и конец центральной линии дороги.
-    /// </summary>
-    /// <param name="point">Новая позиция точки Б.</param>
-    /// <returns><see langword="true"/>, если точка перемещена; иначе <see langword="false"/>.</returns>
     public bool MoveFinish(TrackPoint point)
     {
         point = ClampToMap(point);
-        if (Distance(point, Start) < 30)
-        {
-            return false;
-        }
-
+        if (Distance(point, Start) < 30) return false;
         Finish = point;
         _centerline[^1] = point;
         return true;
     }
 
-    /// <summary>
-    /// Добавляет препятствие фиксированного размера, если оно помещается на дорожном полотне.
-    /// </summary>
-    /// <param name="center">Центр препятствия.</param>
-    /// <returns><see langword="true"/>, если препятствие добавлено; иначе <see langword="false"/>.</returns>
     public bool AddObstacle(TrackPoint center)
     {
         center = ClampToMap(center);
-        if (DistanceToCenterline(center) > RoadHalfWidth - ObstacleRadius)
-        {
-            return false;
-        }
-
+        if (DistanceToCenterline(center) > RoadHalfWidth - ObstacleRadius) return false;
         _obstacles.Add(new TrackObstacle(center, ObstacleRadius));
         return true;
     }
 
-    /// <summary>
-    /// Удаляет ближайшее к указанной позиции препятствие, если оно находится достаточно близко.
-    /// </summary>
-    /// <param name="point">Позиция, относительно которой выполняется поиск.</param>
-    /// <returns><see langword="true"/>, если препятствие удалено; иначе <see langword="false"/>.</returns>
     public bool RemoveNearestObstacle(TrackPoint point)
     {
-        if (_obstacles.Count == 0)
-        {
-            return false;
-        }
+        if (_obstacles.Count == 0) return false;
 
         var nearestIndex = 0;
         var nearestDistance = double.MaxValue;
@@ -183,21 +150,11 @@ internal sealed class TrackMap
             }
         }
 
-        if (nearestDistance > ObstacleRadius + 18)
-        {
-            return false;
-        }
-
+        if (nearestDistance > ObstacleRadius + 18) return false;
         _obstacles.RemoveAt(nearestIndex);
         return true;
     }
 
-    /// <summary>
-    /// Вычисляет точки одной из боковых границ дороги для заданной центральной линии.
-    /// </summary>
-    /// <param name="centerline">Центральная линия дороги.</param>
-    /// <param name="side">Сторона смещения: отрицательное значение — одна сторона, положительное — другая.</param>
-    /// <returns>Точки боковой границы дороги.</returns>
     public static IReadOnlyList<TrackPoint> GetRoadEdge(IReadOnlyList<TrackPoint> centerline, int side)
     {
         var edge = new List<TrackPoint>(centerline.Count);
@@ -223,24 +180,13 @@ internal sealed class TrackMap
         return edge;
     }
 
-    /// <summary>
-    /// Ищет траекторию автомобиля от точки А до точки Б с учётом ширины машины,
-    /// препятствий и доступного пространства на дороге.
-    /// </summary>
-    /// <returns>Найденная траектория или <see langword="null"/>, если проезд невозможен.</returns>
     public TrackPath? FindPath()
     {
-        if (_centerline.Count < 2)
-        {
-            return null;
-        }
+        if (_centerline.Count < 2) return null;
 
         var cumulativeLengths = GetCumulativeLengths();
         var totalLength = cumulativeLengths[^1];
-        if (totalLength < 1)
-        {
-            return null;
-        }
+        if (totalLength < 1) return null;
 
         const double longitudinalStep = 10;
         const int laneCount = 13;
@@ -262,10 +208,7 @@ internal sealed class TrackMap
         }
 
         var centerLane = laneCount / 2;
-        if (!safe[0, centerLane] || !safe[rowCount - 1, centerLane])
-        {
-            return null;
-        }
+        if (!safe[0, centerLane] || !safe[rowCount - 1, centerLane]) return null;
 
         var visited = new bool[rowCount, laneCount];
         var parentRow = new int[rowCount, laneCount];
@@ -329,11 +272,6 @@ internal sealed class TrackMap
         return null;
     }
 
-    /// <summary>
-    /// Проверяет, помещается ли автомобиль в заданной позиции без столкновения с препятствиями.
-    /// </summary>
-    /// <param name="point">Проверяемая позиция центра автомобиля.</param>
-    /// <returns><see langword="true"/>, если позиция безопасна.</returns>
     private bool IsPositionSafe(TrackPoint point)
     {
         if (point.X < VehicleHalfWidth || point.X > Width - VehicleHalfWidth ||
@@ -346,25 +284,11 @@ internal sealed class TrackMap
             Distance(point, obstacle.Center) > obstacle.Radius + VehicleHalfWidth);
     }
 
-    /// <summary>
-    /// Проверяет, свободен ли от препятствий отрезок траектории автомобиля.
-    /// </summary>
-    /// <param name="start">Начало отрезка.</param>
-    /// <param name="end">Конец отрезка.</param>
-    /// <returns><see langword="true"/>, если отрезок не пересекает препятствия.</returns>
     private bool IsSegmentClear(TrackPoint start, TrackPoint end)
     {
         return _obstacles.All(obstacle =>
-            DistanceToSegment(obstacle.Center, start, end) > obstacle.Radius + VehicleHalfWidth);
+        DistanceToSegment(obstacle.Center, start, end) > obstacle.Radius + VehicleHalfWidth);
     }
-
-    /// <summary>
-    /// Возвращает точку на дороге с заданным продольным расстоянием и боковым смещением.
-    /// </summary>
-    /// <param name="distance">Расстояние от начала центральной линии.</param>
-    /// <param name="lateralOffset">Смещение относительно центральной линии.</param>
-    /// <param name="cumulativeLengths">Заранее вычисленные длины сегментов или <see langword="null"/>.</param>
-    /// <returns>Координаты точки на дорожном полотне.</returns>
     private TrackPoint GetRoadPosition(double distance, double lateralOffset, double[]? cumulativeLengths = null)
     {
         cumulativeLengths ??= GetCumulativeLengths();
@@ -375,47 +299,26 @@ internal sealed class TrackMap
         var dx = after.X - before.X;
         var dy = after.Y - before.Y;
         var length = Math.Sqrt(dx * dx + dy * dy);
-        if (length < 0.001)
-        {
-            return center;
-        }
-
+        if (length < 0.001) return center;
         return new TrackPoint(
-            center.X - dy / length * lateralOffset,
-            center.Y + dx / length * lateralOffset);
+        center.X - dy / length * lateralOffset,
+        center.Y + dx / length * lateralOffset);
     }
-
-    /// <summary>
-    /// Находит точку центральной линии на заданном расстоянии от её начала.
-    /// </summary>
-    /// <param name="distance">Расстояние вдоль центральной линии.</param>
-    /// <param name="cumulativeLengths">Накопленные длины сегментов линии.</param>
-    /// <returns>Координаты найденной точки.</returns>
     private TrackPoint PointAtDistance(double distance, double[] cumulativeLengths)
     {
         for (var i = 1; i < cumulativeLengths.Length; i++)
         {
-            if (cumulativeLengths[i] < distance)
-            {
-                continue;
-            }
-
+            if (cumulativeLengths[i] < distance) continue;
             var segmentLength = cumulativeLengths[i] - cumulativeLengths[i - 1];
             var progress = segmentLength < 0.001 ? 0 : (distance - cumulativeLengths[i - 1]) / segmentLength;
             var start = _centerline[i - 1];
             var end = _centerline[i];
             return new TrackPoint(
-                start.X + (end.X - start.X) * progress,
-                start.Y + (end.Y - start.Y) * progress);
+            start.X + (end.X - start.X) * progress,
+            start.Y + (end.Y - start.Y) * progress);
         }
-
         return _centerline[^1];
     }
-
-    /// <summary>
-    /// Вычисляет накопленную длину центральной линии в каждой её точке.
-    /// </summary>
-    /// <returns>Массив накопленных расстояний от начала линии.</returns>
     private double[] GetCumulativeLengths()
     {
         var lengths = new double[_centerline.Count];
@@ -423,77 +326,39 @@ internal sealed class TrackMap
         {
             lengths[i] = lengths[i - 1] + Distance(_centerline[i - 1], _centerline[i]);
         }
-
         return lengths;
     }
-
-    /// <summary>
-    /// Возвращает общую длину центральной линии дороги.
-    /// </summary>
-    /// <returns>Длина дороги в условных единицах.</returns>
     private double GetTotalLength() => GetCumulativeLengths()[^1];
-
-    /// <summary>
-    /// Находит минимальное расстояние от точки до центральной линии дороги.
-    /// </summary>
-    /// <param name="point">Проверяемая точка.</param>
-    /// <returns>Расстояние до ближайшего сегмента центральной линии.</returns>
-    private double DistanceToCenterline(TrackPoint point)
+    public double DistanceToCenterline(TrackPoint point)
     {
         var nearestDistance = double.MaxValue;
         for (var i = 1; i < _centerline.Count; i++)
         {
             nearestDistance = Math.Min(nearestDistance,
-                DistanceToSegment(point, _centerline[i - 1], _centerline[i]));
+            DistanceToSegment(point, _centerline[i - 1], _centerline[i]));
         }
-
         return nearestDistance;
     }
-
-    /// <summary>
-    /// Ограничивает координаты точки областью, в которой помещается дорожное полотно.
-    /// </summary>
-    /// <param name="point">Исходная точка.</param>
-    /// <returns>Точка с координатами, ограниченными размерами карты.</returns>
     private TrackPoint ClampToMap(TrackPoint point)
     {
         return new TrackPoint(
-            Math.Clamp(point.X, RoadHalfWidth + 2, Width - RoadHalfWidth - 2),
-            Math.Clamp(point.Y, RoadHalfWidth + 2, Height - RoadHalfWidth - 2));
+        Math.Clamp(point.X, RoadHalfWidth + 2, Width - RoadHalfWidth - 2),
+        Math.Clamp(point.Y, RoadHalfWidth + 2, Height - RoadHalfWidth - 2));
     }
-
-    /// <summary>
-    /// Вычисляет евклидово расстояние между двумя точками.
-    /// </summary>
-    /// <param name="first">Первая точка.</param>
-    /// <param name="second">Вторая точка.</param>
-    /// <returns>Расстояние между точками.</returns>
-    private static double Distance(TrackPoint first, TrackPoint second)
+    public static double Distance(TrackPoint first, TrackPoint second)
     {
         var dx = first.X - second.X;
         var dy = first.Y - second.Y;
         return Math.Sqrt(dx * dx + dy * dy);
     }
-
-    /// <summary>
-    /// Вычисляет минимальное расстояние от точки до отрезка.
-    /// </summary>
-    /// <param name="point">Точка, расстояние от которой вычисляется.</param>
-    /// <param name="start">Начало отрезка.</param>
-    /// <param name="end">Конец отрезка.</param>
-    /// <returns>Минимальное расстояние от точки до отрезка.</returns>
     private static double DistanceToSegment(TrackPoint point, TrackPoint start, TrackPoint end)
     {
         var dx = end.X - start.X;
         var dy = end.Y - start.Y;
         var lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared < 0.001)
-        {
-            return Distance(point, start);
-        }
-
+        if (lengthSquared < 0.001) return Distance(point, start);
         var progress = Math.Clamp(
-            ((point.X - start.X) * dx + (point.Y - start.Y) * dy) / lengthSquared, 0, 1);
+        ((point.X - start.X) * dx + (point.Y - start.Y) * dy) / lengthSquared, 0, 1);
         return Distance(point, new TrackPoint(start.X + progress * dx, start.Y + progress * dy));
     }
 }

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -9,9 +11,17 @@ namespace WpfApp1;
 public partial class MainWindow : Window
 {
     private readonly TrackMap _map = new(1000, 600);
+    private readonly VehiclePhysics _car = new();
+    private readonly FuzzyDriver _fuzzyDriver = new();
+    private readonly HashSet<Key> _pressedKeys = new();
+    private readonly Stopwatch _frameTimer = new();
+
     private IReadOnlyList<TrackPoint>? _currentPath;
+    private SensorRay[]? _lastRays;
     private List<TrackPoint>? _draftRoad;
     private bool _isDrawingRoad;
+    private bool _isSimulating;
+    private double _lastFrameSeconds;
     private double _scale;
     private double _offsetX;
     private double _offsetY;
@@ -20,15 +30,133 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _map.Generate((int)ObstacleSlider.Value, Random.Shared);
+        ResetCarToStart();
+
         Loaded += (_, _) => DrawMap();
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    private bool IsManualMode => ControlModeComboBox?.SelectedIndex == 1;
+
+    private void ResetCarToStart()
+    {
+        _car.Reset(_map.Start, _map.GetStartHeading());
+        (_, _lastRays) = _fuzzyDriver.ReadSensors(_car, _map);
+    }
+
+    private void OnRendering(object? sender, EventArgs e)
+    {
+        if (!_isSimulating) return;
+
+        var now = _frameTimer.Elapsed.TotalSeconds;
+        var dt = Math.Clamp(now - _lastFrameSeconds, 0.0, 0.05);
+        _lastFrameSeconds = now;
+
+        var (sensorData, rays) = _fuzzyDriver.ReadSensors(_car, _map);
+        _lastRays = rays;
+
+        double targetSpeed;
+        double targetSteer;
+
+        if (IsManualMode)
+        {
+            var forward = Keyboard.IsKeyDown(Key.W) || Keyboard.IsKeyDown(Key.Up) || _pressedKeys.Contains(Key.W) || _pressedKeys.Contains(Key.Up);
+            var backward = Keyboard.IsKeyDown(Key.S) || Keyboard.IsKeyDown(Key.Down) || _pressedKeys.Contains(Key.S) || _pressedKeys.Contains(Key.Down);
+            var left = Keyboard.IsKeyDown(Key.A) || Keyboard.IsKeyDown(Key.Left) || _pressedKeys.Contains(Key.A) || _pressedKeys.Contains(Key.Left);
+            var right = Keyboard.IsKeyDown(Key.D) || Keyboard.IsKeyDown(Key.Right) || _pressedKeys.Contains(Key.D) || _pressedKeys.Contains(Key.Right);
+
+            targetSpeed = forward ? VehiclePhysics.MaxSpeed : (backward ? VehiclePhysics.ReverseSpeed : 0.0);
+            targetSteer = (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0);
+        }
+        else
+        {
+            (targetSpeed, targetSteer) = _fuzzyDriver.ComputeControl(sensorData);
+        }
+
+        _car.Update(dt, targetSpeed, targetSteer, _map);
+
+        if (_car.IsFinished && !IsManualMode)
+        {
+            StopSimulation();
+            StatusText.Text = "Автопилот успешно достиг точки Б!";
+        }
+        else
+        {
+            var steerDeg = _car.SteerAngle * 180.0 / Math.PI;
+            var collisionLabel = _car.IsColliding ? " | ВНИМАНИЕ: СТОЛКНОВЕНИЕ!" : "";
+            StatusText.Text = $"Скорость: {_car.Speed:0} | Поворот колёс: {steerDeg:+0.0;-0.0;0.0}°{collisionLabel}";
+        }
+
+        DrawMap();
+    }
+
+    private void StartStopButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSimulating)
+        {
+            StopSimulation();
+            StatusText.Text = "Симуляция на паузе.";
+        }
+        else
+        {
+            _isSimulating = true;
+            _frameTimer.Restart();
+            _lastFrameSeconds = 0;
+            StartStopButton.Content = "Пауза";
+            StartStopButton.Background = new SolidColorBrush(Color.FromRgb(217, 119, 6));
+        }
+    }
+
+    private void StopSimulation()
+    {
+        _isSimulating = false;
+        _frameTimer.Stop();
+        StartStopButton.Content = "Старт";
+        StartStopButton.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
+    }
+
+    private void ResetCarButton_Click(object sender, RoutedEventArgs e)
+    {
+        ResetCarToStart();
+        StatusText.Text = "Автомобиль возвращён в точку А.";
+        DrawMap();
+    }
+
+    private void ControlModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StatusText is null) return;
+        StatusText.Text = IsManualMode
+            ? "Выбрано ручное управление (W/A/S/D или стрелки). Нажмите «Старт»."
+            : "Выбран нечёткий автопилот. Нажмите «Старт».";
+    }
+
+    private void ShowSensorsCheckBox_Changed(object sender, RoutedEventArgs e) => DrawMap();
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.W or Key.A or Key.S or Key.D or Key.Up or Key.Down or Key.Left or Key.Right)
+        {
+            _pressedKeys.Add(e.Key);
+            if (IsManualMode)
+            {
+                e.Handled = true; // Чтобы стрелки не переключали элементы в ComboBox
+            }
+        }
+    }
+
+    private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        _pressedKeys.Remove(e.Key);
     }
 
     private void GenerateButton_Click(object sender, RoutedEventArgs e)
     {
+        StopSimulation();
         _draftRoad = null;
         _map.Generate((int)ObstacleSlider.Value, Random.Shared);
         _currentPath = null;
-        StatusText.Text = "Новая дорога сгенерирована. Нажмите «Проверить проходимость», чтобы найти путь.";
+        ResetCarToStart();
+        StatusText.Text = "Новая дорога сгенерирована.";
         DrawMap();
     }
 
@@ -55,34 +183,24 @@ public partial class MainWindow : Window
     private void TrackCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         var point = ToWorld(e.GetPosition(TrackCanvas));
-        if (point is null)
-        {
-            return;
-        }
+        if (point is null) return;
 
         switch (TrackToolComboBox.SelectedIndex)
         {
             case 0:
                 if (_map.AddObstacle(point.Value))
-                {
                     InvalidatePath("Препятствие добавлено.");
-                }
                 else
-                {
                     StatusText.Text = "Препятствия можно размещать только на дорожном полотне.";
-                }
                 break;
             case 1:
                 if (_map.RemoveNearestObstacle(point.Value))
-                {
                     InvalidatePath("Препятствие удалено.");
-                }
                 else
-                {
                     StatusText.Text = "Рядом с указателем нет препятствия.";
-                }
                 break;
             case 2:
+                StopSimulation();
                 _draftRoad = new List<TrackPoint> { _map.Start };
                 AddDraftPoint(point.Value);
                 _currentPath = null;
@@ -94,6 +212,7 @@ public partial class MainWindow : Window
             case 3:
                 if (_map.MoveStart(point.Value))
                 {
+                    ResetCarToStart();
                     InvalidatePath("Точка А перемещена.");
                 }
                 else
@@ -103,23 +222,16 @@ public partial class MainWindow : Window
                 break;
             case 4:
                 if (_map.MoveFinish(point.Value))
-                {
                     InvalidatePath("Точка Б перемещена.");
-                }
                 else
-                {
                     StatusText.Text = "Точки А и Б должны находиться на расстоянии друг от друга.";
-                }
                 break;
         }
     }
 
     private void TrackCanvas_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_isDrawingRoad || e.LeftButton != MouseButtonState.Pressed)
-        {
-            return;
-        }
+        if (!_isDrawingRoad || e.LeftButton != MouseButtonState.Pressed) return;
 
         var point = ToWorld(e.GetPosition(TrackCanvas));
         if (point is not null && AddDraftPoint(point.Value))
@@ -136,14 +248,15 @@ public partial class MainWindow : Window
             _draftRoad = null;
             _isDrawingRoad = false;
             TrackCanvas.ReleaseMouseCapture();
+            ResetCarToStart();
             InvalidatePath("Дорога обновлена.");
         }
     }
 
     private bool AddDraftPoint(TrackPoint point)
     {
-        if (_draftRoad is null || Distance(_draftRoad[^1], point) < 8 ||
-            Distance(_map.Start, point) < 8 || Distance(_map.Finish, point) < 8)
+        if (_draftRoad is null || TrackMap.Distance(_draftRoad[^1], point) < 8 ||
+            TrackMap.Distance(_map.Start, point) < 8 || TrackMap.Distance(_map.Finish, point) < 8)
         {
             return false;
         }
@@ -155,7 +268,8 @@ public partial class MainWindow : Window
     private void InvalidatePath(string message)
     {
         _currentPath = null;
-        StatusText.Text = $"{message} Нажмите «Проверить проходимость», чтобы проверить проезд.";
+        (_, _lastRays) = _fuzzyDriver.ReadSensors(_car, _map);
+        StatusText.Text = message;
         DrawMap();
     }
 
@@ -194,22 +308,122 @@ public partial class MainWindow : Window
         AddPolyline(TrackMap.GetRoadEdge(centerline, -1), Color.FromRgb(226, 232, 240), 4);
         AddPolyline(TrackMap.GetRoadEdge(centerline, 1), Color.FromRgb(226, 232, 240), 4);
         AddPolyline(centerline, Color.FromRgb(234, 179, 8), 3, true);
-
         if (_currentPath is not null)
         {
             AddPolyline(_currentPath, Color.FromRgb(74, 222, 128), 7);
         }
-
         foreach (var obstacle in _map.Obstacles)
         {
             AddCircle(obstacle.Center, obstacle.Radius, Color.FromRgb(239, 68, 68),
-                Color.FromRgb(127, 29, 29), 2);
+            Color.FromRgb(127, 29, 29), 2);
         }
-
         AddMarker(_map.Start, "A", Color.FromRgb(56, 189, 248));
         AddMarker(_map.Finish, "Б", Color.FromRgb(251, 191, 36));
+        if (ShowSensorsCheckBox?.IsChecked == true && _lastRays is not null)
+        {
+            DrawSensors(_lastRays);
+        }
+        DrawCar();
     }
+    private void DrawSensors(SensorRay[] rays)
+    {
+        foreach (var ray in rays)
+        {
+            var isHit = ray.NormalizedDistance < 0.99; // Реальное попадание в препятствие или борт
+            var isClose = ray.NormalizedDistance < 0.35;
+            var rayColor = isClose
+                ? Color.FromArgb(190, 248, 113, 113)
+                : Color.FromArgb(140, 56, 189, 248);
 
+            var line = new Line
+            {
+                X1 = ToScreen(ray.Start).X,
+                Y1 = ToScreen(ray.Start).Y,
+                X2 = ToScreen(ray.End).X,
+                Y2 = ToScreen(ray.End).Y,
+                Stroke = new SolidColorBrush(rayColor),
+                StrokeThickness = Math.Max(1, 1.8 * _scale),
+                StrokeDashArray = new DoubleCollection { 4, 3 },
+                IsHitTestVisible = false
+            };
+            TrackCanvas.Children.Add(line);
+
+            // Точку на конце луча рисуем только если луч реально упёрся в границу или препятствие
+            if (isHit)
+            {
+                AddCircle(ray.End, 3.0, rayColor, Colors.Transparent, 0);
+            }
+        }
+    }
+    private void DrawCar()
+    {
+        // 1. Отрисовка 4 колёс (передние визуально поворачиваются на SteerAngle)
+        const double wheelLength = 10.0;
+        const double wheelWidth = 4.5;
+        foreach (var (center, angle, isFront) in _car.GetWheels())
+        {
+            var screenCenter = ToScreen(center);
+            var wheelRect = new Rectangle
+            {
+                Width = wheelLength * _scale,
+                Height = wheelWidth * _scale,
+                RadiusX = 1.5 * _scale,
+                RadiusY = 1.5 * _scale,
+                Fill = new SolidColorBrush(isFront ? Color.FromRgb(248, 250, 252) : Color.FromRgb(30, 41, 59)),
+                Stroke = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                StrokeThickness = Math.Max(1, 1.2 * _scale),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(angle * 180.0 / Math.PI),
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(wheelRect, screenCenter.X - wheelRect.Width / 2);
+            Canvas.SetTop(wheelRect, screenCenter.Y - wheelRect.Height / 2);
+            TrackCanvas.Children.Add(wheelRect);
+        }
+        // 2. Отрисовка кузова автомобиля (с подсветкой коллизии)
+        var carCenter = ToScreen(_car.Position);
+        var bodyFill = _car.IsColliding
+        ? Color.FromRgb(239, 68, 68)   // Ярко-красный при столкновении
+        : Color.FromRgb(59, 130, 246); // Синий в норме
+        var bodyStroke = _car.IsColliding
+        ? Color.FromRgb(254, 202, 202)
+        : Color.FromRgb(15, 23, 42);
+        var body = new Rectangle
+        {
+            Width = VehiclePhysics.Length * _scale,
+            Height = VehiclePhysics.Width * _scale,
+            RadiusX = 6 * _scale,
+            RadiusY = 6 * _scale,
+            Fill = new SolidColorBrush(bodyFill),
+            Stroke = new SolidColorBrush(bodyStroke),
+            StrokeThickness = Math.Max(1.5, (_car.IsColliding ? 3.5 : 2.0) * _scale),
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform(_car.Heading * 180.0 / Math.PI),
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(body, carCenter.X - body.Width / 2);
+        Canvas.SetTop(body, carCenter.Y - body.Height / 2);
+        TrackCanvas.Children.Add(body);
+        // 3. Лобовое стекло (показывает, где перед у машины)
+        var windshieldOffset = new TrackPoint(
+        _car.Position.X + Math.Cos(_car.Heading) * (VehiclePhysics.Length * 0.2),
+        _car.Position.Y + Math.Sin(_car.Heading) * (VehiclePhysics.Length * 0.2));
+        var wsCenter = ToScreen(windshieldOffset);
+        var windshield = new Rectangle
+        {
+            Width = 9 * _scale,
+            Height = (VehiclePhysics.Width - 7) * _scale,
+            RadiusX = 2 * _scale,
+            RadiusY = 2 * _scale,
+            Fill = new SolidColorBrush(Color.FromRgb(186, 230, 253)),
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform(_car.Heading * 180.0 / Math.PI),
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(windshield, wsCenter.X - windshield.Width / 2);
+        Canvas.SetTop(windshield, wsCenter.Y - windshield.Height / 2);
+        TrackCanvas.Children.Add(windshield);
+    }
     private IReadOnlyList<TrackPoint> GetDisplayedCenterline()
     {
         if (_draftRoad is null)
@@ -217,8 +431,7 @@ public partial class MainWindow : Window
             return _map.Centerline;
         }
 
-        var line = new List<TrackPoint>(_draftRoad);
-        line.Add(_map.Finish);
+        var line = new List<TrackPoint>(_draftRoad) { _map.Finish };
         return line;
     }
 
@@ -299,10 +512,4 @@ public partial class MainWindow : Window
         TrackCanvas.Children.Add(label);
     }
 
-    private static double Distance(TrackPoint first, TrackPoint second)
-    {
-        var dx = first.X - second.X;
-        var dy = first.Y - second.Y;
-        return Math.Sqrt(dx * dx + dy * dy);
-    }
 }

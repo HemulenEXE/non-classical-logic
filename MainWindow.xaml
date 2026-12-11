@@ -4,7 +4,8 @@
         Title="Трубчатая трасса" Height="760" Width="1120"
         MinHeight="650" MinWidth="900"
         Background="#0F172A" Foreground="#E2E8F0"
-        FontFamily="Segoe UI">
+        FontFamily="Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp">
     <Window.Resources>
         <SolidColorBrush x:Key="PanelBrush" Color="#1E293B"/>
         <SolidColorBrush x:Key="MutedBrush" Color="#94A3B8"/>
@@ -16,52 +17,75 @@
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Margin" Value="0,6,0,0"/>
+            <Setter Property="Focusable" Value="False"/>
         </Style>
         <Style TargetType="ComboBox">
             <Setter Property="Padding" Value="8,6"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="Margin" Value="0,7,0,0"/>
+            <Setter Property="Focusable" Value="False"/>
         </Style>
     </Window.Resources>
 
-    <Grid Margin="24">
+    <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Margin="0,0,0,18">
-            <TextBlock Text="Трубчатая трасса" FontSize="28" FontWeight="SemiBold"/>
-            <TextBlock Text="Создайте маршрут, расставьте препятствия и проверьте проезд от А до Б."
-                       Foreground="{StaticResource MutedBrush}" FontSize="14" Margin="0,4,0,0"/>
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock Text="Трубчатая трасса" FontSize="26" FontWeight="SemiBold"/>
+            <TextBlock Text="Создайте маршрут, расставьте препятствия и протестируйте движение автомобиля от А до Б."
+                       Foreground="{StaticResource MutedBrush}" FontSize="13" Margin="0,2,0,0"/>
         </StackPanel>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="245"/>
+                <ColumnDefinition Width="265"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="18" Margin="0,0,18,0">
+            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16" Margin="0,0,16,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
+                        <TextBlock Text="СИМУЛЯЦИЯ АВТОМОБИЛЯ" Foreground="{StaticResource MutedBrush}" FontSize="11"
+                                   FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="Режим управления" FontSize="13" Margin="0,6,0,0"/>
+                        <ComboBox x:Name="ControlModeComboBox" SelectedIndex="0" SelectionChanged="ControlModeComboBox_SelectionChanged">
+                            <ComboBoxItem Content="Нечёткий автопилот"/>
+                            <ComboBoxItem Content="Ручное (WASD / Стрелки)"/>
+                        </ComboBox>
+                        <CheckBox x:Name="ShowSensorsCheckBox" Content="Показывать лучи датчиков" IsChecked="True"
+                                  Foreground="#E2E8F0" Margin="0,10,0,2" Focusable="False"
+                                  Checked="ShowSensorsCheckBox_Changed" Unchecked="ShowSensorsCheckBox_Changed"/>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="StartStopButton" Grid.Column="0" Content="Старт" Background="#0284C7" Click="StartStopButton_Click"/>
+                            <Button Grid.Column="2" Content="На старт А" Click="ResetCarButton_Click"/>
+                        </Grid>
+
+                        <Separator Margin="0,14,0,12" Background="#475569"/>
                         <TextBlock Text="ГЕНЕРАЦИЯ" Foreground="{StaticResource MutedBrush}" FontSize="11"
                                    FontWeight="Bold" Margin="0,0,0,4"/>
-                        <TextBlock Text="Плотность препятствий" FontSize="14" Margin="0,10,0,0"/>
+                        <TextBlock Text="Плотность препятствий" FontSize="13" Margin="0,6,0,0"/>
                         <DockPanel Margin="0,4,0,0">
                             <TextBlock x:Name="ObstaclePercentText" DockPanel.Dock="Right" Text="12%" FontWeight="SemiBold"
                                        VerticalAlignment="Center" Margin="8,0,0,0"/>
                             <Slider x:Name="ObstacleSlider" Minimum="0" Maximum="40" Value="12"
-                                    TickFrequency="5" IsSnapToTickEnabled="True"
+                                    TickFrequency="5" IsSnapToTickEnabled="True" Focusable="False"
                                     ValueChanged="ObstacleSlider_ValueChanged"/>
                         </DockPanel>
                         <Button Content="Сгенерировать трассу" Background="#2563EB" Click="GenerateButton_Click"/>
 
-                        <Separator Margin="0,18,0,15" Background="#475569"/>
+                        <Separator Margin="0,14,0,12" Background="#475569"/>
                         <TextBlock Text="РЕДАКТОР" Foreground="{StaticResource MutedBrush}" FontSize="11"
                                    FontWeight="Bold"/>
-                        <TextBlock Text="Инструмент" FontSize="14" Margin="0,10,0,0"/>
+                        <TextBlock Text="Инструмент" FontSize="13" Margin="0,6,0,0"/>
                         <ComboBox x:Name="TrackToolComboBox" SelectedIndex="0">
                             <ComboBoxItem Content="Добавить препятствие"/>
                             <ComboBoxItem Content="Удалить препятствие"/>
@@ -69,18 +93,14 @@
                             <ComboBoxItem Content="Переместить точку А"/>
                             <ComboBoxItem Content="Переместить точку Б"/>
                         </ComboBox>
-                        <TextBlock Text="Для своей дороги удерживайте кнопку мыши и ведите от А к Б. Препятствия размещаются на полотне дороги."
-                                   Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,9,0,0"/>
                         <Button Content="Проверить проходимость" Background="#059669" Click="CheckButton_Click"/>
 
-                        <Separator Margin="0,18,0,15" Background="#475569"/>
+                        <Separator Margin="0,14,0,12" Background="#475569"/>
                         <TextBlock Text="ОБОЗНАЧЕНИЯ" Foreground="{StaticResource MutedBrush}" FontSize="11"
-                                   FontWeight="Bold" Margin="0,0,0,8"/>
-                        <TextBlock Text="А — начало маршрута" FontSize="13" Margin="0,3"/>
-                        <TextBlock Text="Б — конец маршрута" FontSize="13" Margin="0,3"/>
-                        <TextBlock Text="Светлые линии — границы дороги" FontSize="13" Margin="0,3"/>
-                        <TextBlock Text="Зелёный — маршрут автомобиля" FontSize="13" Margin="0,3"/>
-                        <TextBlock Text="Красный — препятствие" FontSize="13" Margin="0,3"/>
+                                   FontWeight="Bold" Margin="0,0,0,6"/>
+                        <TextBlock Text="Синий кузов — норма" FontSize="12" Margin="0,2"/>
+                        <TextBlock Text="Красный кузов — столкновение" FontSize="12" Foreground="#FCA5A5" Margin="0,2"/>
+                        <TextBlock Text="Зелёный путь — маршрут поиска" FontSize="12" Margin="0,2"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -95,7 +115,7 @@
             </Border>
         </Grid>
 
-        <Border Grid.Row="2" Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="12" Margin="0,16,0,0">
+        <Border Grid.Row="2" Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="12" Margin="0,12,0,0">
             <TextBlock x:Name="StatusText" Text="Готово." FontSize="13" TextWrapping="Wrap"/>
         </Border>
     </Grid>

@@ -8,4 +8,11 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Remove="WpfApp1.Tests\**" />
+    <EmbeddedResource Remove="WpfApp1.Tests\**" />
+    <None Remove="WpfApp1.Tests\**" />
+    <Page Remove="WpfApp1.Tests\**" />
+  </ItemGroup>
+
 </Project>
