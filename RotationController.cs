@@ -5,6 +5,9 @@ using System;
 
 namespace WpfApp1
 {
+    using System;
+    using System.Collections.Generic;
+
     internal class RotationController
     {
         // Структура для описания нечёткого множества функцией трапеции
@@ -59,12 +62,13 @@ namespace WpfApp1
                 Far = new TrapezoidFunction(0.7f, 0.9f, 1f, 1f);
             }
         }
-        //Функции принадлежности поворотов
+
+        // Функции принадлежности поворотов
         private struct RotateFunctions
         {
-            public TrapezoidFunction SharpLeft; //Резко влево
+            public TrapezoidFunction SharpLeft; // Резко влево
             public TrapezoidFunction Left;
-            public TrapezoidFunction Straight; //прямо
+            public TrapezoidFunction Straight; // Прямо
             public TrapezoidFunction Right;
             public TrapezoidFunction SharpRight;
 
@@ -76,7 +80,6 @@ namespace WpfApp1
                 Right = new TrapezoidFunction(0, 20, 40, 60);
                 SharpRight = new TrapezoidFunction(30, 60, 90, 90);
             }
-
         }
 
         // Результат фаззификации одного датчика
@@ -86,7 +89,7 @@ namespace WpfApp1
             public float Medium;
             public float Far;
         }
-        
+
         // Результат фаззификации всех датчиков
         private struct SensorsFuzzyDistance
         {
@@ -96,7 +99,8 @@ namespace WpfApp1
             public FuzzyDistance FrontRight;
             public FuzzyDistance Right;
         }
-        //результат принадлежности к мн-вам поворотов после применения правил
+
+        // Результат принадлежности к множествам поворотов после применения правил
         private struct FuzzySteering
         {
             public float SharpLeft;
@@ -105,23 +109,166 @@ namespace WpfApp1
             public float Right;
             public float SharpRight;
         }
+
+        // Датчики, используемые в условиях правил
+        private enum Sensor
+        {
+            Left,
+            FrontLeft,
+            Front,
+            FrontRight,
+            Right
+        }
+
+        // Термы расстояния
+        private enum DistanceTerm
+        {
+            Near,
+            Medium,
+            Far
+        }
+
+        // Выходные термы поворота
+        private enum SteeringTerm
+        {
+            SharpLeft,
+            Left,
+            Straight,
+            Right,
+            SharpRight
+        }
+
+        // Логические операторы, используемые в правилах
+        private enum LogicalOperator
+        {
+            AND,
+            OR
+        }
+
+        // Условие одного правила
+        private struct Condition
+        {
+            public Sensor Sensor;
+            public DistanceTerm Term;
+
+            public Condition(Sensor sensor, DistanceTerm term)
+            {
+                Sensor = sensor;
+                Term = term;
+            }
+        }
+
+        // Структура одного правила нечёткого вывода
+        private class Rule
+        {
+            public Condition[] Conditions;
+            public LogicalOperator Operator;
+            public SteeringTerm Conclusion;
+
+            public Rule(
+                LogicalOperator logicalOperator,
+                SteeringTerm conclusion,
+                params Condition[] conditions)
+            {
+                Conditions = conditions;
+                Operator = logicalOperator;
+                Conclusion = conclusion;
+            }
+        }
+
         private readonly DistanceFunctions distanceFunctions =
             new DistanceFunctions();
+
+        private readonly RotateFunctions rotateFunctions =
+            new RotateFunctions();
+
+        // Набор правил управления поворотами
+        private readonly List<Rule> rules = new List<Rule>
+    {
+        // Если передний и левый диагональный датчики обнаруживают
+        // близкое препятствие, а справа свободнее, поворачиваем вправо
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.SharpRight,
+            new Condition(Sensor.Front, DistanceTerm.Near),
+            new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+            new Condition(Sensor.FrontRight, DistanceTerm.Far)
+        ),
+
+        // Если передний и правый диагональный датчики обнаруживают
+        // близкое препятствие, а слева свободнее, поворачиваем влево
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.SharpLeft,
+            new Condition(Sensor.Front, DistanceTerm.Near),
+            new Condition(Sensor.FrontRight, DistanceTerm.Near),
+            new Condition(Sensor.FrontLeft, DistanceTerm.Far)
+        ),
+
+        // Если слева близкое препятствие, поворачиваем вправо
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.Right,
+            new Condition(Sensor.Left, DistanceTerm.Near)
+        ),
+
+        // Если справа близкое препятствие, поворачиваем влево
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.Left,
+            new Condition(Sensor.Right, DistanceTerm.Near)
+        ),
+
+        // Если левый диагональный датчик обнаруживает препятствие,
+        // а правый диагональный датчик показывает свободное пространство,
+        // поворачиваем вправо
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.Right,
+            new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+            new Condition(Sensor.FrontRight, DistanceTerm.Far)
+        ),
+
+        // Если правый диагональный датчик обнаруживает препятствие,
+        // а левый диагональный датчик показывает свободное пространство,
+        // поворачиваем влево
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.Left,
+            new Condition(Sensor.FrontRight, DistanceTerm.Near),
+            new Condition(Sensor.FrontLeft, DistanceTerm.Far)
+        ),
+
+        // Если передние датчики показывают большое расстояние
+        // до препятствий, продолжаем движение прямо
+        new Rule(
+            LogicalOperator.AND,
+            SteeringTerm.Straight,
+            new Condition(Sensor.Front, DistanceTerm.Far),
+            new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+            new Condition(Sensor.FrontRight, DistanceTerm.Far)
+        )
+    };
 
         /// <summary>
         /// Главный метод, который возвращает результат работы всего контроллера
         /// </summary>
-        /// <param name="sensors"></param>
-        /// <returns></returns>
+        /// <param name="sensors">Исходные показания датчиков</param>
+        /// <returns>Итоговый угол поворота</returns>
         public float Calculate(SensorData sensors)
         {
+            // Фаззификация показаний датчиков
             SensorsFuzzyDistance fuzzySensors =
                 Fuzzification(sensors);
 
-            // Здесь далее будет механизм логического вывода
+            // Применение правил нечёткого вывода
+            FuzzySteering fuzzySteering =
+                Inference(fuzzySensors);
 
-            return 0f;
+            // Определение итогового угла поворота
+            return Defuzzification(fuzzySteering);
         }
+
         // Фаззификация всех датчиков
         private SensorsFuzzyDistance Fuzzification(
             SensorData sensors)
@@ -135,6 +282,7 @@ namespace WpfApp1
                 Right = FuzzifyDistance(sensors.Right)
             };
         }
+
         // Фаззификация одного расстояния
         private FuzzyDistance FuzzifyDistance(float distance)
         {
@@ -146,5 +294,227 @@ namespace WpfApp1
             };
         }
 
+        // Получение степени принадлежности конкретного датчика
+        // к указанному терму расстояния
+        private float GetMembership(
+            SensorsFuzzyDistance sensors,
+            Condition condition)
+        {
+            FuzzyDistance distance;
+
+            // Выбираем результат фаззификации нужного датчика
+            switch (condition.Sensor)
+            {
+                case Sensor.Left:
+                    distance = sensors.Left;
+                    break;
+
+                case Sensor.FrontLeft:
+                    distance = sensors.FrontLeft;
+                    break;
+
+                case Sensor.Front:
+                    distance = sensors.Front;
+                    break;
+
+                case Sensor.FrontRight:
+                    distance = sensors.FrontRight;
+                    break;
+
+                case Sensor.Right:
+                    distance = sensors.Right;
+                    break;
+
+                default:
+                    throw new ArgumentException(
+                        "Неизвестный датчик");
+            }
+
+            // Возвращаем степень принадлежности к нужному терму
+            switch (condition.Term)
+            {
+                case DistanceTerm.Near:
+                    return distance.Near;
+
+                case DistanceTerm.Medium:
+                    return distance.Medium;
+
+                case DistanceTerm.Far:
+                    return distance.Far;
+
+                default:
+                    throw new ArgumentException(
+                        "Неизвестный терм расстояния");
+            }
+        }
+
+        // Вычисление степени активации одного правила
+        private float EvaluateRule(
+            Rule rule,
+            SensorsFuzzyDistance sensors)
+        {
+            float result;
+
+            // Для AND используется минимум, для OR — максимум
+            if (rule.Operator == LogicalOperator.AND)
+                result = 1f;
+            else
+                result = 0f;
+
+            // Вычисляем степени принадлежности всех условий правила
+            foreach (Condition condition in rule.Conditions)
+            {
+                float membership =
+                    GetMembership(sensors, condition);
+
+                if (rule.Operator == LogicalOperator.AND)
+                    result = Math.Min(result, membership);
+                else
+                    result = Math.Max(result, membership);
+            }
+
+            return result;
+        }
+
+        // Выполнение логического вывода по всей базе правил
+        private FuzzySteering Inference(
+            SensorsFuzzyDistance sensors)
+        {
+            FuzzySteering result = new FuzzySteering();
+
+            // Проверяем каждое правило и определяем степень его активации
+            foreach (Rule rule in rules)
+            {
+                float activation =
+                    EvaluateRule(rule, sensors);
+
+                // Если несколько правил приводят к одному выходному терму,
+                // объединяем их результаты с помощью операции MAX
+                switch (rule.Conclusion)
+                {
+                    case SteeringTerm.SharpLeft:
+                        result.SharpLeft =
+                            Math.Max(result.SharpLeft, activation);
+                        break;
+
+                    case SteeringTerm.Left:
+                        result.Left =
+                            Math.Max(result.Left, activation);
+                        break;
+
+                    case SteeringTerm.Straight:
+                        result.Straight =
+                            Math.Max(result.Straight, activation);
+                        break;
+
+                    case SteeringTerm.Right:
+                        result.Right =
+                            Math.Max(result.Right, activation);
+                        break;
+
+                    case SteeringTerm.SharpRight:
+                        result.SharpRight =
+                            Math.Max(result.SharpRight, activation);
+                        break;
+                }
+            }
+
+            return result;
+        }
+
+        // Получение функции принадлежности выходного терма для конкретного значения угла поворота
+        private float GetSteeringMembership(
+            SteeringTerm term,
+            float angle)
+        {
+            switch (term)
+            {
+                case SteeringTerm.SharpLeft:
+                    return rotateFunctions.SharpLeft.Calculate(angle);
+
+                case SteeringTerm.Left:
+                    return rotateFunctions.Left.Calculate(angle);
+
+                case SteeringTerm.Straight:
+                    return rotateFunctions.Straight.Calculate(angle);
+
+                case SteeringTerm.Right:
+                    return rotateFunctions.Right.Calculate(angle);
+
+                case SteeringTerm.SharpRight:
+                    return rotateFunctions.SharpRight.Calculate(angle);
+
+                default:
+                    throw new ArgumentException(
+                        "Неизвестный терм поворота");
+            }
+        }
+
+        // Дефаззификация методом центра тяжести
+        private float Defuzzification(FuzzySteering fuzzySteering)
+        {
+            double numerator = 0.0;
+            double denominator = 0.0;
+
+            // Перебираем все возможные значения угла поворота с шагом в один градус
+            for (float angle = -90f; angle <= 90f; angle += 1f)
+            {
+                float aggregatedMembership = 0f;
+
+                // Получаем степень активации каждого выходного терма
+                // и объединяем функции принадлежности с помощью MAX
+                foreach (SteeringTerm term in
+                    Enum.GetValues(typeof(SteeringTerm)))
+                {
+                    float activation = 0f;
+
+                    switch (term)
+                    {
+                        case SteeringTerm.SharpLeft:
+                            activation = fuzzySteering.SharpLeft;
+                            break;
+
+                        case SteeringTerm.Left:
+                            activation = fuzzySteering.Left;
+                            break;
+
+                        case SteeringTerm.Straight:
+                            activation = fuzzySteering.Straight;
+                            break;
+
+                        case SteeringTerm.Right:
+                            activation = fuzzySteering.Right;
+                            break;
+
+                        case SteeringTerm.SharpRight:
+                            activation = fuzzySteering.SharpRight;
+                            break;
+                    }
+
+                    // Ограничиваем функцию принадлежности степенью активации соответствующего правила
+                    float membership =
+                        Math.Min(
+                            activation,
+                            GetSteeringMembership(term, angle));
+
+                    // Агрегируем выходные множества
+                    aggregatedMembership =
+                        Math.Max(
+                            aggregatedMembership,
+                            membership);
+                }
+
+                // Накапливаем числитель и знаменатель для вычисления координаты центра тяжести
+                numerator += angle * aggregatedMembership;
+                denominator += aggregatedMembership;
+            }
+
+            // Если ни одно правило не активировалось, возвращаем нулевой угол поворота
+            if (denominator == 0.0)
+                return 0f;
+
+            // Вычисляем координату центра тяжести
+            return (float)(numerator / denominator);
+        }
     }
 }
