@@ -5,9 +5,6 @@ using System;
 
 namespace WpfApp1
 {
-    using System;
-    using System.Collections.Generic;
-
     internal class RotationController
     {
         // Структура для описания нечёткого множества функцией трапеции
@@ -15,12 +12,10 @@ namespace WpfApp1
         {
             private float a, b, c, d;
 
-            public TrapezoidFunction(
-                float a, float b, float c, float d)
+            public TrapezoidFunction(float a, float b, float c, float d)
             {
                 if (!(a <= b && b <= c && c <= d))
-                    throw new ArgumentException(
-                        "Некорректные параметры трапеции");
+                    throw new ArgumentException("Некорректные параметры трапеции");
 
                 this.a = a;
                 this.b = b;
@@ -32,8 +27,7 @@ namespace WpfApp1
             public float Calculate(float x)
             {
                 if (float.IsNaN(x) || float.IsInfinity(x))
-                    throw new ArgumentException(
-                        "Некорректное значение датчика");
+                    throw new ArgumentException("Некорректное значение датчика");
 
                 if (x < a || x > d)
                     return 0f;
@@ -66,9 +60,9 @@ namespace WpfApp1
         // Функции принадлежности поворотов
         private struct RotateFunctions
         {
-            public TrapezoidFunction SharpLeft; // Резко влево
+            public TrapezoidFunction SharpLeft;
             public TrapezoidFunction Left;
-            public TrapezoidFunction Straight; // Прямо
+            public TrapezoidFunction Straight;
             public TrapezoidFunction Right;
             public TrapezoidFunction SharpRight;
 
@@ -184,71 +178,277 @@ namespace WpfApp1
 
         // Набор правил управления поворотами
         private readonly List<Rule> rules = new List<Rule>
-    {
-        // Если передний и левый диагональный датчики обнаруживают
-        // близкое препятствие, а справа свободнее, поворачиваем вправо
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.SharpRight,
-            new Condition(Sensor.Front, DistanceTerm.Near),
-            new Condition(Sensor.FrontLeft, DistanceTerm.Near),
-            new Condition(Sensor.FrontRight, DistanceTerm.Far)
-        ),
+        {
+            // Впереди свободно => Прямо
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Straight,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Straight,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium)
+            ),
 
-        // Если передний и правый диагональный датчики обнаруживают
-        // близкое препятствие, а слева свободнее, поворачиваем влево
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.SharpLeft,
-            new Condition(Sensor.Front, DistanceTerm.Near),
-            new Condition(Sensor.FrontRight, DistanceTerm.Near),
-            new Condition(Sensor.FrontLeft, DistanceTerm.Far)
-        ),
+            // Впереди препятствие и слева свободно => Влево
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.Left, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Left,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.Left, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium),
+                new Condition(Sensor.Left, DistanceTerm.Far)
+            ),
 
-        // Если слева близкое препятствие, поворачиваем вправо
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.Right,
-            new Condition(Sensor.Left, DistanceTerm.Near)
-        ),
+            // Впереди препятствие и слева мало места => Вправо
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.Right, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.Left, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Right,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.Right, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.Left, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.Right, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium),
+                new Condition(Sensor.Left, DistanceTerm.Near)
+            ),
 
-        // Если справа близкое препятствие, поворачиваем влево
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.Left,
-            new Condition(Sensor.Right, DistanceTerm.Near)
-        ),
+            // Впереди препятствие и справа свободно => Вправо
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.Right, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Right,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.Right, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium),
+                new Condition(Sensor.Right, DistanceTerm.Far)
+            ),
 
-        // Если левый диагональный датчик обнаруживает препятствие,
-        // а правый диагональный датчик показывает свободное пространство,
-        // поворачиваем вправо
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.Right,
-            new Condition(Sensor.FrontLeft, DistanceTerm.Near),
-            new Condition(Sensor.FrontRight, DistanceTerm.Far)
-        ),
+            // Впереди препятствие и справа мало места => Влево
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.Left, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.Right, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Left,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.Left, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.Right, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.Left, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium),
+                new Condition(Sensor.Right, DistanceTerm.Near)
+            ),
 
-        // Если правый диагональный датчик обнаруживает препятствие,
-        // а левый диагональный датчик показывает свободное пространство,
-        // поворачиваем влево
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.Left,
-            new Condition(Sensor.FrontRight, DistanceTerm.Near),
-            new Condition(Sensor.FrontLeft, DistanceTerm.Far)
-        ),
+            // Препятствие слева => Вправо
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Right,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far)
+            ),
 
-        // Если передние датчики показывают большое расстояние
-        // до препятствий, продолжаем движение прямо
-        new Rule(
-            LogicalOperator.AND,
-            SteeringTerm.Straight,
-            new Condition(Sensor.Front, DistanceTerm.Far),
-            new Condition(Sensor.FrontLeft, DistanceTerm.Far),
-            new Condition(Sensor.FrontRight, DistanceTerm.Far)
-        )
-    };
+            // Препятствие справа => Влево
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Left,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Medium),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far)
+            ),
+
+            // Препятствие спереди и слева => Резко вправо
+            // Проверяем свободное пространство справа
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+                new Condition(Sensor.Right, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near),
+                new Condition(Sensor.Right, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Front, DistanceTerm.Near),
+                new Condition(Sensor.FrontRight, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Medium),
+                new Condition(Sensor.Right, DistanceTerm.Medium)
+            ),
+
+            // Препятствие спереди и справа => Резко влево
+            // Проверяем свободное пространство слева
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near),
+                new Condition(Sensor.Left, DistanceTerm.Medium)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near),
+                new Condition(Sensor.Left, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Front, DistanceTerm.Near),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Medium),
+                new Condition(Sensor.Left, DistanceTerm.Medium)
+            ),
+
+            // Близко к левой стене => Вправо
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpRight,
+                new Condition(Sensor.Right, DistanceTerm.Far),
+                new Condition(Sensor.Left, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Right,
+                new Condition(Sensor.Right, DistanceTerm.Far),
+                new Condition(Sensor.FrontLeft, DistanceTerm.Near)
+            ),
+
+            // Близко к правой стене => Влево
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.SharpLeft,
+                new Condition(Sensor.Left, DistanceTerm.Far),
+                new Condition(Sensor.Right, DistanceTerm.Near)
+            ),
+            new Rule(
+                LogicalOperator.AND,
+                SteeringTerm.Left,
+                new Condition(Sensor.Left, DistanceTerm.Far),
+                new Condition(Sensor.FrontRight, DistanceTerm.Near)
+            )
+        };
 
         /// <summary>
         /// Главный метод, который возвращает результат работы всего контроллера
@@ -261,6 +461,13 @@ namespace WpfApp1
             SensorsFuzzyDistance fuzzySensors =
                 Fuzzification(sensors);
 
+            // Если препятствие находится прямо перед машиной,
+            // выбираем направление по свободному пространству сбоку
+            if (fuzzySensors.Front.Near > 0f)
+            {
+                return SelectAvoidanceDirection(sensors);
+            }
+
             // Применение правил нечёткого вывода
             FuzzySteering fuzzySteering =
                 Inference(fuzzySensors);
@@ -269,9 +476,34 @@ namespace WpfApp1
             return Defuzzification(fuzzySteering);
         }
 
+        /// <summary>
+        /// Выбирает направление объезда центрального препятствия
+        /// по сравнительной оценке свободного пространства слева и справа.
+        /// При равных значениях выбирает поворот вправо.
+        /// </summary>
+        private float SelectAvoidanceDirection(SensorData sensors)
+        {
+            // Оцениваем свободное пространство с каждой стороны,
+            // учитывая боковой и соответствующий диагональный датчики
+            double leftClearance = Math.Min(
+                sensors.Left * 0.7 + sensors.FrontLeft * 0.3,
+                sensors.FrontLeft * 1.15);
+
+            double rightClearance = Math.Min(
+                sensors.Right * 0.7 + sensors.FrontRight * 0.3,
+                sensors.FrontRight * 1.15);
+
+            // Поворачиваем в сторону, где больше свободного пространства.
+            // При равенстве выбираем правую сторону, чтобы избежать
+            // одновременной активации симметричных правил.
+            if (rightClearance >= leftClearance)
+                return 60f;
+
+            return -60f;
+        }
+
         // Фаззификация всех датчиков
-        private SensorsFuzzyDistance Fuzzification(
-            SensorData sensors)
+        private SensorsFuzzyDistance Fuzzification(SensorData sensors)
         {
             return new SensorsFuzzyDistance
             {
@@ -326,8 +558,7 @@ namespace WpfApp1
                     break;
 
                 default:
-                    throw new ArgumentException(
-                        "Неизвестный датчик");
+                    throw new ArgumentException("Неизвестный датчик");
             }
 
             // Возвращаем степень принадлежности к нужному терму
@@ -343,8 +574,7 @@ namespace WpfApp1
                     return distance.Far;
 
                 default:
-                    throw new ArgumentException(
-                        "Неизвестный терм расстояния");
+                    throw new ArgumentException("Неизвестный терм расстояния");
             }
         }
 
@@ -422,7 +652,8 @@ namespace WpfApp1
             return result;
         }
 
-        // Получение функции принадлежности выходного терма для конкретного значения угла поворота
+        // Получение функции принадлежности выходного терма
+        // для конкретного значения угла поворота
         private float GetSteeringMembership(
             SteeringTerm term,
             float angle)
@@ -445,8 +676,7 @@ namespace WpfApp1
                     return rotateFunctions.SharpRight.Calculate(angle);
 
                 default:
-                    throw new ArgumentException(
-                        "Неизвестный терм поворота");
+                    throw new ArgumentException("Неизвестный терм поворота");
             }
         }
 
@@ -491,20 +721,20 @@ namespace WpfApp1
                             break;
                     }
 
-                    // Ограничиваем функцию принадлежности степенью активации соответствующего правила
-                    float membership =
-                        Math.Min(
-                            activation,
-                            GetSteeringMembership(term, angle));
+                    // Ограничиваем функцию принадлежности
+                    // степенью активации соответствующего правила
+                    float membership = Math.Min(
+                        activation,
+                        GetSteeringMembership(term, angle));
 
                     // Агрегируем выходные множества
-                    aggregatedMembership =
-                        Math.Max(
-                            aggregatedMembership,
-                            membership);
+                    aggregatedMembership = Math.Max(
+                        aggregatedMembership,
+                        membership);
                 }
 
-                // Накапливаем числитель и знаменатель для вычисления координаты центра тяжести
+                // Накапливаем числитель и знаменатель
+                // для вычисления координаты центра тяжести
                 numerator += angle * aggregatedMembership;
                 denominator += aggregatedMembership;
             }

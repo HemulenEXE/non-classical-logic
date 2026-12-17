@@ -8,10 +8,11 @@ internal sealed class FuzzyDriver
 {
     public const double MaxSensorRange = 175.0;
     private readonly InferenceEngine _engine;
-
+    private readonly RotationController _rotationController; //Контроллер поворотов
     public FuzzyDriver()
     {
         _engine = BuildEngine();
+        _rotationController = new RotationController();
     }
 
     /// <summary>
@@ -75,7 +76,12 @@ internal sealed class FuzzyDriver
         });
 
         var speedNorm = result.CrispOutputs["TargetSpeed"];
-        var steerNorm = result.CrispOutputs["TargetSteer"];
+
+        // Получаем угол поворота от отдельного контроллера
+        var steeringAngle = _rotationController.Calculate(sensors);
+
+        // Преобразуем градусы из [-90..90] в [-1..1]
+        var steerNorm = Math.Clamp(steeringAngle / 90.0, -1.0, 1.0);
 
         return (speedNorm * VehiclePhysics.MaxSpeed, steerNorm);
     }
@@ -133,20 +139,11 @@ internal sealed class FuzzyDriver
         speed.AddSet("Medium", x => MembershipFunctions.Trapezoid(x, 0.35, 0.52, 0.68, 0.82));
         speed.AddSet("Fast", x => MembershipFunctions.Trapezoid(x, 0.70, 0.85, 1, 1));
 
-        // Выход 2: Целевой поворот руля [-1..1] (-1 влево, +1 вправо)
-        var steer = new LinguisticVariable("TargetSteer", -1, 1);
-        steer.AddSet("HardLeft", x => MembershipFunctions.Trapezoid(x, -1, -1, -0.75, -0.45));
-        steer.AddSet("SoftLeft", x => MembershipFunctions.Triangle(x, -0.60, -0.30, -0.02));
-        steer.AddSet("Straight", x => MembershipFunctions.Triangle(x, -0.10, 0, 0.10));
-        steer.AddSet("SoftRight", x => MembershipFunctions.Triangle(x, 0.02, 0.30, 0.60));
-        steer.AddSet("HardRight", x => MembershipFunctions.Trapezoid(x, 0.45, 0.75, 1, 1));
-
         engine.RegisterInput(front);
         engine.RegisterInput(frontLeft);
         engine.RegisterInput(frontRight);
         engine.RegisterInput(diff);
         engine.RegisterOutput(speed);
-        engine.RegisterOutput(steer);
 
         // Правила скорости
         engine.AddRule(new FuzzyRule("Спереди препятствие — медленно",
@@ -155,18 +152,6 @@ internal sealed class FuzzyDriver
             i => i["FrontDistance"]["Medium"], "TargetSpeed", "Medium"));
         engine.AddRule(new FuzzyRule("Спереди свободно — быстро",
             i => i["FrontDistance"]["Far"], "TargetSpeed", "Fast"));
-
-        // Правила руления
-        engine.AddRule(new FuzzyRule("Опасность спереди-слева — резкий поворот вправо",
-            i => i["FrontLeft"]["Danger"], "TargetSteer", "HardRight"));
-        engine.AddRule(new FuzzyRule("Опасность спереди-справа — резкий поворот влево",
-            i => i["FrontRight"]["Danger"], "TargetSteer", "HardLeft"));
-        engine.AddRule(new FuzzyRule("Справа свободнее — плавно вправо",
-            i => FuzzyRule.And(i["LateralDiff"]["MoreRight"], i["FrontLeft"]["Safe"]), "TargetSteer", "SoftRight"));
-        engine.AddRule(new FuzzyRule("Слева свободнее — плавно влево",
-            i => FuzzyRule.And(i["LateralDiff"]["MoreLeft"], i["FrontRight"]["Safe"]), "TargetSteer", "SoftLeft"));
-        engine.AddRule(new FuzzyRule("Коридор ровный — ехать прямо",
-            i => FuzzyRule.And(i["LateralDiff"]["Balanced"], i["FrontDistance"]["Far"]), "TargetSteer", "Straight"));
 
         return engine;
     }

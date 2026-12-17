@@ -7,8 +7,8 @@ internal sealed class VehiclePhysics
     public const double Wheelbase = 32.0; // Расстояние между передней и задней осью
     public const double MaxSpeed = 165.0; // усл. ед./сек
     public const double ReverseSpeed = -75.0;
-    public const double MaxSteerAngle = 38.0 * Math.PI / 180.0; // Максимальный выворот руля (38 град)
-    public const double SteerRate = 3.2; // Скорость вращения руля (рад/сек)
+    public const double MaxSteerAngle = 50.0 * Math.PI / 180.0; // Максимальный выворот руля (38 град)
+    public const double SteerRate = 6.2; // Скорость вращения руля (рад/сек)
 
     public TrackPoint Position { get; private set; } // Центр автомобиля
     public double Heading { get; private set; } // Угол курса в радианах
