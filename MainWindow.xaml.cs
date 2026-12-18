@@ -10,7 +10,10 @@ namespace WpfApp1;
 
 public partial class MainWindow : Window
 {
-    private readonly TrackMap _map = new(1000, 600);
+    private const double BaseMapWidth = 1000;
+    private const double BaseMapHeight = 600;
+
+    private TrackMap _map = new(BaseMapWidth, BaseMapHeight);
     private readonly VehiclePhysics _car = new();
     private readonly FuzzyDriver _fuzzyDriver = new();
     private readonly HashSet<Key> _pressedKeys = new();
@@ -29,8 +32,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        _map.Generate((int)ObstacleSlider.Value, Random.Shared);
-        ResetCarToStart();
+        GenerateTrack("Готово.");
 
         Loaded += (_, _) => DrawMap();
         CompositionTarget.Rendering += OnRendering;
@@ -149,14 +151,20 @@ public partial class MainWindow : Window
         _pressedKeys.Remove(e.Key);
     }
 
-    private void GenerateButton_Click(object sender, RoutedEventArgs e)
+    private void GenerateButton_Click(object sender, RoutedEventArgs e) =>
+        GenerateTrack("Новая дорога сгенерирована.");
+
+    private void GenerateTrack(string message)
     {
         StopSimulation();
         _draftRoad = null;
+        _isDrawingRoad = false;
+        var sizeScale = TrackSizeSlider.Value / 100.0;
+        _map = new TrackMap(BaseMapWidth * sizeScale, BaseMapHeight * sizeScale);
         _map.Generate((int)ObstacleSlider.Value, Random.Shared);
         _currentPath = null;
         ResetCarToStart();
-        StatusText.Text = "Новая дорога сгенерирована.";
+        StatusText.Text = message;
         DrawMap();
     }
 
@@ -176,6 +184,18 @@ public partial class MainWindow : Window
         {
             ObstaclePercentText.Text = $"{(int)e.NewValue}%";
         }
+    }
+
+    private void TrackSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TrackSizePercentText is not null)
+        {
+            TrackSizePercentText.Text = $"{(int)e.NewValue}%";
+        }
+
+        if (StatusText is null) return; // Окно ещё инициализируется
+
+        GenerateTrack($"Размер трассы: {(int)e.NewValue}%. Трасса пересоздана.");
     }
 
     private void TrackCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => DrawMap();
@@ -249,14 +269,18 @@ public partial class MainWindow : Window
             _isDrawingRoad = false;
             TrackCanvas.ReleaseMouseCapture();
             ResetCarToStart();
-            InvalidatePath("Дорога обновлена.");
+            InvalidatePath("Дорога обновлена: острые углы сглажены, пересечения границ устранены.");
         }
     }
 
     private bool AddDraftPoint(TrackPoint point)
     {
+        // Ограничиваем точку картой сразу, чтобы полотно не выходило
+        // за границы ещё во время рисования, и запрещаем самопересечения
+        point = _map.ClampToMap(point);
         if (_draftRoad is null || TrackMap.Distance(_draftRoad[^1], point) < 8 ||
-            TrackMap.Distance(_map.Start, point) < 8 || TrackMap.Distance(_map.Finish, point) < 8)
+            TrackMap.Distance(_map.Start, point) < 8 || TrackMap.Distance(_map.Finish, point) < 8 ||
+            !TrackMap.CanAppendRoadPoint(_draftRoad, point))
         {
             return false;
         }

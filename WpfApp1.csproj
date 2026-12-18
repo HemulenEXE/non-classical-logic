@@ -9,6 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="WpfApp1.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="WpfApp1.Tests\**" />
     <EmbeddedResource Remove="WpfApp1.Tests\**" />
     <None Remove="WpfApp1.Tests\**" />
