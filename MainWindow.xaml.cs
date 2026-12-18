@@ -29,6 +29,14 @@ public partial class MainWindow : Window
     private double _offsetX;
     private double _offsetY;
 
+    // Кэш геометрии дороги: пересчёт краёв с обрезкой петель дорог (O(n²)),
+    // поэтому выполняем его только при изменении дороги, а не каждый кадр
+    private int _roadVersion;
+    private int _cachedRoadVersion = -1;
+    private IReadOnlyList<TrackPoint>? _cachedCenterline;
+    private IReadOnlyList<TrackPoint>? _cachedEdgeLeft;
+    private IReadOnlyList<TrackPoint>? _cachedEdgeRight;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -162,6 +170,7 @@ public partial class MainWindow : Window
         var sizeScale = TrackSizeSlider.Value / 100.0;
         _map = new TrackMap(BaseMapWidth * sizeScale, BaseMapHeight * sizeScale);
         _map.Generate((int)ObstacleSlider.Value, Random.Shared);
+        _roadVersion++;
         _currentPath = null;
         ResetCarToStart();
         StatusText.Text = message;
@@ -225,6 +234,7 @@ public partial class MainWindow : Window
                 AddDraftPoint(point.Value);
                 _currentPath = null;
                 _isDrawingRoad = true;
+                _roadVersion++;
                 TrackCanvas.CaptureMouse();
                 DrawMap();
                 StatusText.Text = "Ведите мышью, чтобы нарисовать дорогу от А к Б.";
@@ -232,6 +242,7 @@ public partial class MainWindow : Window
             case 3:
                 if (_map.MoveStart(point.Value))
                 {
+                    _roadVersion++;
                     ResetCarToStart();
                     InvalidatePath("Точка А перемещена.");
                 }
@@ -242,7 +253,10 @@ public partial class MainWindow : Window
                 break;
             case 4:
                 if (_map.MoveFinish(point.Value))
+                {
+                    _roadVersion++;
                     InvalidatePath("Точка Б перемещена.");
+                }
                 else
                     StatusText.Text = "Точки А и Б должны находиться на расстоянии друг от друга.";
                 break;
@@ -265,6 +279,7 @@ public partial class MainWindow : Window
         if (_isDrawingRoad && _draftRoad is not null)
         {
             _map.SetRoad(_draftRoad);
+            _roadVersion++;
             _draftRoad = null;
             _isDrawingRoad = false;
             TrackCanvas.ReleaseMouseCapture();
@@ -286,6 +301,7 @@ public partial class MainWindow : Window
         }
 
         _draftRoad.Add(point);
+        _roadVersion++;
         return true;
     }
 
@@ -327,10 +343,18 @@ public partial class MainWindow : Window
         _offsetX = (TrackCanvas.ActualWidth - _map.Width * _scale) / 2;
         _offsetY = (TrackCanvas.ActualHeight - _map.Height * _scale) / 2;
 
-        var centerline = GetDisplayedCenterline();
+        if (_cachedRoadVersion != _roadVersion || _cachedCenterline is null)
+        {
+            _cachedCenterline = GetDisplayedCenterline();
+            _cachedEdgeLeft = TrackMap.GetRoadEdge(_cachedCenterline, -1);
+            _cachedEdgeRight = TrackMap.GetRoadEdge(_cachedCenterline, 1);
+            _cachedRoadVersion = _roadVersion;
+        }
+
+        var centerline = _cachedCenterline;
         AddPolyline(centerline, Color.FromRgb(55, 65, 81), TrackMap.RoadWidth);
-        AddPolyline(TrackMap.GetRoadEdge(centerline, -1), Color.FromRgb(226, 232, 240), 4);
-        AddPolyline(TrackMap.GetRoadEdge(centerline, 1), Color.FromRgb(226, 232, 240), 4);
+        AddPolyline(_cachedEdgeLeft!, Color.FromRgb(226, 232, 240), 4);
+        AddPolyline(_cachedEdgeRight!, Color.FromRgb(226, 232, 240), 4);
         AddPolyline(centerline, Color.FromRgb(234, 179, 8), 3, true);
         if (_currentPath is not null)
         {
@@ -455,8 +479,10 @@ public partial class MainWindow : Window
             return _map.Centerline;
         }
 
-        var line = new List<TrackPoint>(_draftRoad) { _map.Finish };
-        return line;
+        // Предпросмотр во время рисования строится той же сглаженной
+        // геометрией (минимальный радиус, безопасное замыкание к Б),
+        // что и финальная дорога — без изломов и петель на границах
+        return _map.BuildRoadPoints(_draftRoad.Skip(1));
     }
 
     private void AddPolyline(IReadOnlyList<TrackPoint> points, Color color, double worldThickness, bool dashed = false)

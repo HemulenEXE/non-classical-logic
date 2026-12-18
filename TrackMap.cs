@@ -13,6 +13,7 @@ internal sealed class TrackMap
     public const double VehicleHalfWidth = VehicleWidth / 2;
     private const double MaximumLateralOffset = (RoadWidth - VehicleWidth) / 2;
     private const double ObstacleRadius = 13;
+    private const double MinimumCurveRadius = RoadHalfWidth + 8;
     private readonly List<TrackPoint> _centerline = new();
     private readonly List<TrackObstacle> _obstacles = new();
 
@@ -79,6 +80,12 @@ internal sealed class TrackMap
         }
 
         _centerline.Add(Finish);
+
+        // Сглаживаем осевую до дуг минимального радиуса: плавная разметка
+        // без изломов и границы полотна без петель на резких поворотах
+        var smoothedCenterline = SmoothRoad(new List<TrackPoint>(_centerline));
+        _centerline.Clear();
+        _centerline.AddRange(smoothedCenterline);
         _obstacles.Clear();
 
         var obstacleCount = (int)Math.Round(obstaclePercent / 40d * 6 * Width / 1000d);
@@ -100,6 +107,18 @@ internal sealed class TrackMap
 
     public void SetRoad(IEnumerable<TrackPoint> drawnPoints)
     {
+        var points = BuildRoadPoints(drawnPoints);
+        _centerline.Clear();
+        _centerline.AddRange(points);
+    }
+
+    /// <summary>
+    /// Строит полную осевую дороги от А до Б из нарисованных точек:
+    /// фильтрация, безопасное замыкание к точке Б и сглаживание.
+    /// Используется и для предпросмотра во время рисования, и для фиксации.
+    /// </summary>
+    public IReadOnlyList<TrackPoint> BuildRoadPoints(IEnumerable<TrackPoint> drawnPoints)
+    {
         var points = new List<TrackPoint> { Start };
         foreach (var drawnPoint in drawnPoints)
         {
@@ -111,8 +130,6 @@ internal sealed class TrackMap
             }
         }
 
-        points = SmoothRoad(points);
-
         // Подключаем точку Б: если замыкающий сегмент пересекает или
         // перекрывает уже нарисованную дорогу, отбрасываем хвостовые точки
         while (points.Count > 1 && !CanAppendRoadPoint(points, Finish))
@@ -121,31 +138,25 @@ internal sealed class TrackMap
         }
         points.Add(Finish);
 
-        _centerline.Clear();
-        _centerline.AddRange(points);
+        return SmoothRoad(points);
     }
 
     /// <summary>
-    /// Сглаживает нарисованную от руки дорогу: резкие изломы превращаются
-    /// в плавные дуги, чтобы границы полотна не пересекали сами себя.
-    /// Конечные точки остаются на месте.
+    /// Сглаживает осевую: резкие изломы заменяются плавными дугами радиуса
+    /// не меньше MinimumCurveRadius, чтобы офсет-границы полотна не складывались
+    /// в петли и «рыбьи хвосты». Конечные точки остаются на месте.
     /// </summary>
     private List<TrackPoint> SmoothRoad(List<TrackPoint> points)
     {
         if (points.Count < 3) return points;
 
-        const double step = 6;
-        var resampled = Resample(points, step);
-        // Окно подобрано так, чтобы радиус сглаженных углов превышал
-        // полуширину дороги и границы полотна не накладывались друг на друга
-        var smoothed = MovingAverage(resampled, (int)Math.Ceiling(RoadHalfWidth * 1.6 / step));
-        smoothed = LightSmooth(smoothed);
-        smoothed = LightSmooth(smoothed);
+        var resampled = Resample(points, 6);
+        var smoothed = EnforceMinimumRadius(resampled, MinimumCurveRadius);
 
         // Страховка: не берём точки, которые после сглаживания
         // создали бы пересечение или наложение полотна
         var result = new List<TrackPoint> { smoothed[0] };
-        for (var i = 1; i < smoothed.Count; i++)
+        for (var i = 1; i < smoothed.Count - 1; i++)
         {
             var point = ClampToMap(smoothed[i]);
             if (CanAppendRoadPoint(result, point))
@@ -154,6 +165,7 @@ internal sealed class TrackMap
             }
         }
 
+        result.Add(points[^1]);
         return result;
     }
 
@@ -184,59 +196,74 @@ internal sealed class TrackMap
             carry = segmentLength - (t - step);
         }
 
-        if (Distance(result[^1], points[^1]) > 1e-6)
+        var tailDistance = Distance(result[^1], points[^1]);
+        if (tailDistance > step / 2)
         {
             result.Add(points[^1]);
         }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Скользящее среднее с сужением окна у концов (концы неподвижны).
-    /// </summary>
-    private static List<TrackPoint> MovingAverage(List<TrackPoint> points, int halfWindow)
-    {
-        var result = new List<TrackPoint>(points.Count);
-        for (var i = 0; i < points.Count; i++)
+        else if (tailDistance > 1e-6)
         {
-            var window = Math.Min(halfWindow, Math.Min(i, points.Count - 1 - i));
-            if (window == 0)
-            {
-                result.Add(points[i]);
-                continue;
-            }
-
-            double sumX = 0, sumY = 0;
-            for (var j = i - window; j <= i + window; j++)
-            {
-                sumX += points[j].X;
-                sumY += points[j].Y;
-            }
-
-            result.Add(new TrackPoint(sumX / (2 * window + 1), sumY / (2 * window + 1)));
+            // Не создаём слишком короткий хвостовой сегмент — он дал бы
+            // ложный всплеск кривизны на стыке
+            result[^1] = points[^1];
         }
 
         return result;
     }
 
     /// <summary>
-    /// Лёгкое сглаживание ядром (1, 2, 1) / 4 с неподвижными концами.
+    /// Итеративно сглаживает участки, где локальный радиус кривизны меньше
+    /// заданного: локальное биномиальное сглаживание «растаскивает» угол
+    /// по дуге, пока кривизна не станет допустимой. Прямые и пологие
+    /// участки не изменяются, концы ломаной неподвижны.
     /// </summary>
-    private static List<TrackPoint> LightSmooth(List<TrackPoint> points)
+    private static List<TrackPoint> EnforceMinimumRadius(List<TrackPoint> points, double minimumRadius)
     {
-        if (points.Count < 3) return points;
-
-        var result = new List<TrackPoint>(points.Count) { points[0] };
-        for (var i = 1; i < points.Count - 1; i++)
+        var current = points;
+        for (var iteration = 0; iteration < 800; iteration++)
         {
-            result.Add(new TrackPoint(
-                (points[i - 1].X + 2 * points[i].X + points[i + 1].X) / 4,
-                (points[i - 1].Y + 2 * points[i].Y + points[i + 1].Y) / 4));
+            var needsSmoothing = new bool[current.Count];
+            var any = false;
+            for (var i = 1; i < current.Count - 1; i++)
+            {
+                if (LocalCurveRadius(current[i - 1], current[i], current[i + 1]) >= minimumRadius) continue;
+                needsSmoothing[i - 1] = true;
+                needsSmoothing[i] = true;
+                needsSmoothing[i + 1] = true;
+                any = true;
+            }
+
+            if (!any) break;
+
+            var next = new List<TrackPoint>(current.Count);
+            for (var i = 0; i < current.Count; i++)
+            {
+                if (i == 0 || i == current.Count - 1 || !needsSmoothing[i])
+                {
+                    next.Add(current[i]);
+                }
+                else
+                {
+                    next.Add(new TrackPoint(
+                        (current[i - 1].X + 2 * current[i].X + current[i + 1].X) / 4,
+                        (current[i - 1].Y + 2 * current[i].Y + current[i + 1].Y) / 4));
+                }
+            }
+
+            current = next;
         }
 
-        result.Add(points[^1]);
-        return result;
+        return current;
+    }
+
+    /// <summary>
+    /// Радиус окружности, описанной вокруг трёх соседних точек (локальная кривизна).
+    /// </summary>
+    private static double LocalCurveRadius(TrackPoint a, TrackPoint b, TrackPoint c)
+    {
+        var twiceArea = Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X));
+        if (twiceArea < 1e-9) return double.MaxValue;
+        return Distance(a, b) * Distance(b, c) * Distance(c, a) / (2 * twiceArea);
     }
 
     public bool MoveStart(TrackPoint point)
@@ -334,7 +361,8 @@ internal sealed class TrackMap
                 else
                 {
                     var cosHalf = Math.Sqrt(Math.Max(0.05, (1 + dot) / 2));
-                    var magnitude = Math.Min(RoadHalfWidth / cosHalf, RoadHalfWidth * 3);
+                    // Miter limit: пик не длиннее двух полуширин дороги
+                    var magnitude = Math.Min(RoadHalfWidth / cosHalf, RoadHalfWidth * 2);
                     edge.Add(new TrackPoint(
                         vertex.X + mx / miterLength * magnitude * side,
                         vertex.Y + my / miterLength * magnitude * side));
@@ -357,7 +385,51 @@ internal sealed class TrackMap
             }
         }
 
+        // Финальная обрезка возможных петель офсет-кривой
+        return TrimSelfIntersections(edge);
+    }
+
+    /// <summary>
+    /// Обрезает петли самопересечения офсет-кривой («рыбьи хвосты»):
+    /// при пересечении несоседних сегментов петля схлопывается
+    /// в точку пересечения, лишние вершины удаляются.
+    /// </summary>
+    private static List<TrackPoint> TrimSelfIntersections(List<TrackPoint> edge)
+    {
+        var i = 0;
+        while (i < edge.Count - 1)
+        {
+            var cut = -1;
+            for (var j = edge.Count - 2; j > i + 1; j--)
+            {
+                if (SegmentsIntersect(edge[i], edge[i + 1], edge[j], edge[j + 1]))
+                {
+                    cut = j;
+                    break;
+                }
+            }
+
+            if (cut < 0)
+            {
+                i++;
+                continue;
+            }
+
+            edge[i + 1] = LineIntersection(edge[i], edge[i + 1], edge[cut], edge[cut + 1]);
+            edge.RemoveRange(i + 2, cut - i - 1);
+        }
+
         return edge;
+    }
+
+    private static TrackPoint LineIntersection(TrackPoint a1, TrackPoint a2, TrackPoint b1, TrackPoint b2)
+    {
+        var d1 = new TrackPoint(a2.X - a1.X, a2.Y - a1.Y);
+        var d2 = new TrackPoint(b2.X - b1.X, b2.Y - b1.Y);
+        var denominator = d1.X * d2.Y - d1.Y * d2.X;
+        if (Math.Abs(denominator) < 1e-9) return b1;
+        var t = ((b1.X - a1.X) * d2.Y - (b1.Y - a1.Y) * d2.X) / denominator;
+        return new TrackPoint(a1.X + d1.X * t, a1.Y + d1.Y * t);
     }
 
     private static TrackPoint Direction(TrackPoint from, TrackPoint to)

@@ -40,6 +40,23 @@ public class TrackMapTests
         }
     }
 
+    private static double LocalCurveRadius(TrackPoint a, TrackPoint b, TrackPoint c)
+    {
+        var twiceArea = Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X));
+        if (twiceArea < 1e-9) return double.MaxValue;
+        return TrackMap.Distance(a, b) * TrackMap.Distance(b, c) * TrackMap.Distance(c, a) / (2 * twiceArea);
+    }
+
+    private static void AssertMinimumCurveRadius(IReadOnlyList<TrackPoint> points, double minRadius)
+    {
+        for (var i = 1; i < points.Count - 1; i++)
+        {
+            var radius = LocalCurveRadius(points[i - 1], points[i], points[i + 1]);
+            Assert.That(radius, Is.GreaterThanOrEqualTo(minRadius),
+                $"Радиус кривизны в точке {i} слишком мал: {radius:0.0}.");
+        }
+    }
+
     #region Размер трассы
 
     [Test]
@@ -92,6 +109,17 @@ public class TrackMapTests
 
         AssertPolylineIsSimple(TrackMap.GetRoadEdge(map.Centerline, -1));
         AssertPolylineIsSimple(TrackMap.GetRoadEdge(map.Centerline, 1));
+    }
+
+    [TestCase(1000, 600)]
+    [TestCase(3000, 1800)]
+    public void Generate_AnySize_CenterlineIsSmooth(double width, double height)
+    {
+        var map = new TrackMap(width, height);
+        map.Generate(12, new Random(123));
+
+        // Осевая сглажена до дуг: жёлтая разметка не делает резких изломов
+        AssertMinimumCurveRadius(map.Centerline, TrackMap.RoadHalfWidth);
     }
 
     #endregion
@@ -233,6 +261,46 @@ public class TrackMapTests
         {
             new(100, 400), new(400, 400), new(400, 100), new(700, 100)
         };
+
+        AssertPolylineIsSimple(TrackMap.GetRoadEdge(centerline, -1));
+        AssertPolylineIsSimple(TrackMap.GetRoadEdge(centerline, 1));
+    }
+
+    [Test]
+    public void SetRoad_StaircaseDrawing_EnforcesMinimumCurveRadius()
+    {
+        var map = new TrackMap(1000, 600);
+        map.SetRoad(DrawStaircase());
+
+        // Радиус кривизны не меньше полуширины дороги — офсет-границы
+        // не выворачиваются наизнанку и не складываются в петли
+        AssertMinimumCurveRadius(map.Centerline, TrackMap.RoadHalfWidth);
+    }
+
+    [Test]
+    public void BuildRoadPoints_Preview_StartsAtAEndsAtBAndIsSmooth()
+    {
+        var map = new TrackMap(1000, 600);
+        var preview = map.BuildRoadPoints(DrawStaircase());
+
+        Assert.That(preview[0], Is.EqualTo(map.Start));
+        Assert.That(preview[^1], Is.EqualTo(map.Finish));
+        AssertPolylineIsSimple(preview);
+        AssertMinimumCurveRadius(preview, TrackMap.RoadHalfWidth);
+    }
+
+    [Test]
+    public void GetRoadEdge_TightHairpinBelowHalfWidth_EdgesDoNotSelfIntersect()
+    {
+        // Разворот радиусом 30 (< полуширины 68): офсет-кривая внутри
+        // выворачивается и обязана быть обрезана без петель и «хвостов»
+        var centerline = new List<TrackPoint> { new(100, 300), new(200, 300) };
+        for (var degrees = 80; degrees >= -90; degrees -= 10)
+        {
+            var radians = degrees * Math.PI / 180.0;
+            centerline.Add(new TrackPoint(200 + 30 * Math.Cos(radians), 270 + 30 * Math.Sin(radians)));
+        }
+        centerline.Add(new TrackPoint(100, 240));
 
         AssertPolylineIsSimple(TrackMap.GetRoadEdge(centerline, -1));
         AssertPolylineIsSimple(TrackMap.GetRoadEdge(centerline, 1));
