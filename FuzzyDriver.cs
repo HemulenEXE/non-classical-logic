@@ -1,5 +1,5 @@
 ﻿using WpfApp1.Fuzzy;
-
+using System.Diagnostics;
 namespace WpfApp1;
 
 internal readonly record struct SensorRay(TrackPoint Start, TrackPoint End, double NormalizedDistance);
@@ -9,6 +9,7 @@ internal sealed class FuzzyDriver
     public const double MaxSensorRange = 175.0;
     private readonly InferenceEngine _engine;
     private readonly RotationController _rotationController; //Контроллер поворотов
+    private double _lastSteer = 0.0;
     public FuzzyDriver()
     {
         _engine = BuildEngine();
@@ -20,29 +21,47 @@ internal sealed class FuzzyDriver
     /// </summary>
     public (SensorData Data, SensorRay[] Rays) ReadSensors(VehiclePhysics car, TrackMap map)
     {
-        // Смещаем точку крепления датчиков ближе к переднему бамперу
-        var origin = new TrackPoint(
-            car.Position.X + Math.Cos(car.Heading) * (VehiclePhysics.Length * 0.35),
-            car.Position.Y + Math.Sin(car.Heading) * (VehiclePhysics.Length * 0.35));
+        // Вспомогательная функция: точка на продольной оси машины
+        // на смещении offsetForward от центра (в долях Length)
+        TrackPoint OriginAt(double offsetForward) => new TrackPoint(
+            car.Position.X + Math.Cos(car.Heading) * (VehiclePhysics.Length * offsetForward),
+            car.Position.Y + Math.Sin(car.Heading) * (VehiclePhysics.Length * offsetForward));
+
+        // Точки крепления:
+        //  - Front (0°) — у носа (как было), чтобы раньше видеть препятствие
+        //  - Диагонали (45°) — чуть позади носа, чтобы меньше «скользили» по стене
+        //  - Боковые (90°) — у середины кузова, чтобы смотрели вбок от центра
+        var originFront = OriginAt(0.35);   // было 0.35 для всех
+        var originDiag = OriginAt(0.15);   // диагонали — ближе к центру
+        var originSide = OriginAt(0.00);   // боковые — ровно центр кузова
 
         double[] relativeAngles =
         [
             -Math.PI / 2,  // Left (-90°)
-            -Math.PI / 4,  // FrontLeft (-45°)
-            0.0,           // Front (0°)
-            Math.PI / 4,   // FrontRight (+45°)
-            Math.PI / 2    // Right (+90°)
+        -Math.PI / 4,  // FrontLeft (-45°)
+        0.0,           // Front (0°)
+        Math.PI / 4,   // FrontRight (+45°)
+        Math.PI / 2    // Right (+90°)
+        ];
+
+        TrackPoint[] origins =
+        [
+            originSide,   // Left
+        originDiag,   // FrontLeft
+        originFront,  // Front
+        originDiag,   // FrontRight
+        originSide    // Right
         ];
 
         var rays = new SensorRay[5];
         for (var i = 0; i < 5; i++)
         {
             var angle = car.Heading + relativeAngles[i];
-            var dist = CastRay(origin, angle, map);
+            var dist = CastRay(origins[i], angle, map);
             var end = new TrackPoint(
-                origin.X + Math.Cos(angle) * dist,
-                origin.Y + Math.Sin(angle) * dist);
-            rays[i] = new SensorRay(origin, end, dist / MaxSensorRange);
+                origins[i].X + Math.Cos(angle) * dist,
+                origins[i].Y + Math.Sin(angle) * dist);
+            rays[i] = new SensorRay(origins[i], end, dist / MaxSensorRange);
         }
 
         var data = new SensorData
@@ -82,6 +101,24 @@ internal sealed class FuzzyDriver
 
         // Преобразуем градусы из [-90..90] в [-1..1]
         var steerNorm = Math.Clamp(steeringAngle / 90.0, -1.0, 1.0);
+
+        // === НОВОЕ: сглаживание между тиками ===
+        const double maxDeltaNormal = 0.15;
+        // Когда препятствие близко — разрешаем рулю двигаться быстрее
+        double maxDelta = sensors.Front < 0.3f ? 0.30 : maxDeltaNormal;
+        var delta = Math.Clamp(steerNorm - _lastSteer, -maxDelta, maxDelta);
+        _lastSteer += delta;
+        steerNorm = _lastSteer;
+
+        if (sensors.Front < 0.25f)
+            speedNorm = Math.Min(speedNorm, 0.15);   // почти стоп
+        else if (sensors.Front < 0.4f)
+            speedNorm = Math.Min(speedNorm, 0.4);    // медленно
+
+        Debug.WriteLine(
+        $"steer={steerNorm:F2} spd={speedNorm * VehiclePhysics.MaxSpeed:F0} " +
+        $"F={sensors.Front:F2} FL={sensors.FrontLeft:F2} FR={sensors.FrontRight:F2} " +
+        $"L={sensors.Left:F2} R={sensors.Right:F2}");
 
         return (speedNorm * VehiclePhysics.MaxSpeed, steerNorm);
     }

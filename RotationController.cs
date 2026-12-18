@@ -303,28 +303,28 @@ namespace WpfApp1
             ),
             new Rule(
                 LogicalOperator.AND,
-                SteeringTerm.SharpRight,
+                SteeringTerm.Right,
                 new Condition(Sensor.Front, DistanceTerm.Far),
                 new Condition(Sensor.FrontLeft, DistanceTerm.Near),
                 new Condition(Sensor.FrontRight, DistanceTerm.Far)
             ),
             new Rule(
                 LogicalOperator.AND,
-                SteeringTerm.SharpRight,
+                SteeringTerm.Right,
                 new Condition(Sensor.Front, DistanceTerm.Medium),
                 new Condition(Sensor.FrontLeft, DistanceTerm.Near),
                 new Condition(Sensor.FrontRight, DistanceTerm.Medium)
             ),
             new Rule(
                 LogicalOperator.AND,
-                SteeringTerm.SharpRight,
+                SteeringTerm.Right,
                 new Condition(Sensor.Front, DistanceTerm.Far),
                 new Condition(Sensor.FrontLeft, DistanceTerm.Near),
                 new Condition(Sensor.FrontRight, DistanceTerm.Medium)
             ),
             new Rule(
                 LogicalOperator.AND,
-                SteeringTerm.SharpRight,
+                SteeringTerm.Right,
                 new Condition(Sensor.Front, DistanceTerm.Medium),
                 new Condition(Sensor.FrontLeft, DistanceTerm.Near),
                 new Condition(Sensor.FrontRight, DistanceTerm.Far)
@@ -451,10 +451,9 @@ namespace WpfApp1
         };
 
         /// <summary>
-        /// Главный метод, который возвращает результат работы всего контроллера
+        /// Главный метод, который возвращает результат работы всего контроллера.
+        /// Возвращает угол в градусах [-90..90].
         /// </summary>
-        /// <param name="sensors">Исходные показания датчиков</param>
-        /// <returns>Итоговый угол поворота</returns>
         public float Calculate(SensorData sensors)
         {
             // Фаззификация показаний датчиков
@@ -473,33 +472,54 @@ namespace WpfApp1
                 Inference(fuzzySensors);
 
             // Определение итогового угла поворота
-            return Defuzzification(fuzzySteering);
+            float angleDeg = Defuzzification(fuzzySteering);
+
+            // === НОВОЕ: коррекция по диагоналям ===
+            // Если диагонали сильно различаются, а инференс дал ~0
+            // (симметричные правила погасили друг друга) — подруливаем
+            // в сторону более свободной диагонали.
+            // f.FrontLeft.Far - f.FrontRight.Far > 0 => слева свободнее => влево (отрицательный)
+            float diff = fuzzySensors.FrontLeft.Far - fuzzySensors.FrontRight.Far;
+            if (Math.Abs(diff) > 0.25f && Math.Abs(angleDeg) < 15f)
+            {
+                // Корректируем на ±20° в сторону свободной диагонали
+                angleDeg += -20f * Math.Sign(diff);
+                angleDeg = Math.Clamp(angleDeg, -45f, 45f);
+            }
+
+            return angleDeg;
         }
 
         /// <summary>
         /// Выбирает направление объезда центрального препятствия
         /// по сравнительной оценке свободного пространства слева и справа.
-        /// При равных значениях выбирает поворот вправо.
+        /// Возвращает угол в градусах [-90..90].
         /// </summary>
         private float SelectAvoidanceDirection(SensorData sensors)
         {
-            // Оцениваем свободное пространство с каждой стороны,
-            // учитывая боковой и соответствующий диагональный датчики
+            // Жёсткие запреты по сырым датчикам
+            bool leftBlocked = sensors.FrontLeft < 0.30f || sensors.Left < 0.40f;
+            bool rightBlocked = sensors.FrontRight < 0.30f || sensors.Right < 0.40f;
+
+            // Чем ближе препятствие впереди — тем круче нужен поворот.
+            // F = 0.4 (Medium) -> 40°; F = 0.1 (Near) -> 70°
+            float urgency = Math.Clamp((0.4f - sensors.Front) / 0.3f, 0f, 1f); // 0..1
+            float sharpAngle = 40f + 30f * urgency;   // 40°..70°
+
+            if (leftBlocked && !rightBlocked) return sharpAngle;
+            if (rightBlocked && !leftBlocked) return -sharpAngle;
+            if (leftBlocked && rightBlocked) return 0f;
+
             double leftClearance = Math.Min(
                 sensors.Left * 0.7 + sensors.FrontLeft * 0.3,
                 sensors.FrontLeft * 1.15);
-
             double rightClearance = Math.Min(
                 sensors.Right * 0.7 + sensors.FrontRight * 0.3,
                 sensors.FrontRight * 1.15);
 
-            // Поворачиваем в сторону, где больше свободного пространства.
-            // При равенстве выбираем правую сторону, чтобы избежать
-            // одновременной активации симметричных правил.
             if (rightClearance >= leftClearance)
-                return 60f;
-
-            return -60f;
+                return sharpAngle;
+            return -sharpAngle;
         }
 
         // Фаззификация всех датчиков
