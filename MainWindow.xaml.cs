@@ -85,6 +85,11 @@ public partial class MainWindow : Window
 
         _car.Update(dt, targetSpeed, targetSteer, _map);
 
+        Debug.WriteLine(
+    $"Heading={_car.Heading:F3}, " +
+    $"SteerAngle={_car.SteerAngle * 180 / Math.PI:F1}°, " +
+    $"Speed={_car.Speed:F1}");
+
         if (_car.IsFinished && !IsManualMode)
         {
             StopSimulation();

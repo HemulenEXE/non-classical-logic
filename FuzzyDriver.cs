@@ -102,18 +102,42 @@ internal sealed class FuzzyDriver
         // Преобразуем градусы из [-90..90] в [-1..1]
         var steerNorm = Math.Clamp(steeringAngle / 90.0, -1.0, 1.0);
 
-        // === НОВОЕ: сглаживание между тиками ===
+        // --- Сглаживание руля ---
         const double maxDeltaNormal = 0.15;
-        // Когда препятствие близко — разрешаем рулю двигаться быстрее
-        double maxDelta = sensors.Front < 0.3f ? 0.30 : maxDeltaNormal;
+        double maxDelta = sensors.Front < 0.25f ? 0.35 :
+                          sensors.Front < 0.40f ? 0.30 : maxDeltaNormal;
+        // НОВОЕ: если противоположная диагональ тесная — корпус близко к препятствию.
+        // Руль должен доворачиваться быстрее, чтобы уйти.
+        float minSide = Math.Min(
+            Math.Min(sensors.FrontLeft, sensors.FrontRight),
+            Math.Min(sensors.Left, sensors.Right));
+
+        if (minSide < 0.15f)
+            maxDelta = Math.Max(maxDelta, 0.50);   // быстрее доворачиваем при стене вплотную
+
         var delta = Math.Clamp(steerNorm - _lastSteer, -maxDelta, maxDelta);
         _lastSteer += delta;
         steerNorm = _lastSteer;
 
+        // ---Ограничение скорости при близком препятствии ---
         if (sensors.Front < 0.25f)
-            speedNorm = Math.Min(speedNorm, 0.15);   // почти стоп
-        else if (sensors.Front < 0.4f)
-            speedNorm = Math.Min(speedNorm, 0.4);    // медленно
+            speedNorm = Math.Min(speedNorm, 0.15);
+        else if (sensors.Front < 0.40f)
+            speedNorm = Math.Min(speedNorm, 0.40);
+
+        // Чем сильнее поворот, тем ниже скорость — НО только если Front не критический.
+        // При Front < 0.25 скорость уже минимальна (0.15), и машине нужно ДВИГАТЬСЯ,
+        // чтобы выйти из зоны. Умножать 0.15 на turnFactor = 0.71 → 0.107 — машина встаёт.
+        if (sensors.Front >= 0.25f)
+        {
+            double turnFactor = 1.0 - 0.35 * Math.Abs(steerNorm);
+            speedNorm *= turnFactor;
+        }
+
+        if (minSide < 0.20f)
+            speedNorm = Math.Min(speedNorm, 0.30);
+        if (minSide < 0.15f)
+            speedNorm = Math.Min(speedNorm, 0.20);
 
         Debug.WriteLine(
         $"steer={steerNorm:F2} spd={speedNorm * VehiclePhysics.MaxSpeed:F0} " +

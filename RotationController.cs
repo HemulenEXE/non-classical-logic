@@ -2,11 +2,15 @@
 using System.Collections.Generic;
 
 using System;
+using System.Diagnostics;
 
 namespace WpfApp1
 {
     internal class RotationController
     {
+        private float _avoidDirection = 0f;
+        private bool _avoidActive = false;   // флаг активного объезда (вместо счётчика тиков)
+
         // Структура для описания нечёткого множества функцией трапеции
         private struct TrapezoidFunction
         {
@@ -456,36 +460,51 @@ namespace WpfApp1
         /// </summary>
         public float Calculate(SensorData sensors)
         {
-            // Фаззификация показаний датчиков
-            SensorsFuzzyDistance fuzzySensors =
-                Fuzzification(sensors);
+            SensorsFuzzyDistance fuzzySensors = Fuzzification(sensors);
 
-            // Если препятствие находится прямо перед машиной,
-            // выбираем направление по свободному пространству сбоку
             if (fuzzySensors.Front.Near > 0f)
             {
                 return SelectAvoidanceDirection(sensors);
             }
+            else
+            {
+                if (sensors.Front > 0.50f)
+                {
+                    _avoidActive = false;
+                    _avoidDirection = 0f;
+                }
+            }
 
-            // Применение правил нечёткого вывода
-            FuzzySteering fuzzySteering =
-                Inference(fuzzySensors);
-
-            // Определение итогового угла поворота
+            FuzzySteering fuzzySteering = Inference(fuzzySensors);
             float angleDeg = Defuzzification(fuzzySteering);
 
-            // === НОВОЕ: коррекция по диагоналям ===
-            // Если диагонали сильно различаются, а инференс дал ~0
-            // (симметричные правила погасили друг друга) — подруливаем
-            // в сторону более свободной диагонали.
-            // f.FrontLeft.Far - f.FrontRight.Far > 0 => слева свободнее => влево (отрицательный)
             float diff = fuzzySensors.FrontLeft.Far - fuzzySensors.FrontRight.Far;
             if (Math.Abs(diff) > 0.25f && Math.Abs(angleDeg) < 15f)
             {
-                // Корректируем на ±20° в сторону свободной диагонали
                 angleDeg += -20f * Math.Sign(diff);
                 angleDeg = Math.Clamp(angleDeg, -45f, 45f);
             }
+
+            // --- Жёсткая защита: бок или диагональ вплотную к стене ---
+            // Fuzzy-инференс смотрит на диагонали (FL/FR), но не видит боковые (L/R).
+            // Если стена сбоку вплотную, а инференс даёт поворот В ЭТУ сторону —
+            // принудительно уводим в противоположную.
+            const float wallThreshold = 0.20f;
+            bool leftWall = sensors.Left < wallThreshold || sensors.FrontLeft < wallThreshold;
+            bool rightWall = sensors.Right < wallThreshold || sensors.FrontRight < wallThreshold;
+
+            if (leftWall && !rightWall)
+            {
+                angleDeg = Math.Max(angleDeg, angleDeg < 0f ? 25f : 15f);
+            }
+            else if (rightWall && !leftWall)
+            {
+                angleDeg = Math.Min(angleDeg, angleDeg > 0f ? -25f : -15f);
+            }
+
+            Debug.WriteLine($"CALC: angleDeg={angleDeg:F1} L={sensors.Left:F2} R={sensors.Right:F2} " +
+                $"FL={sensors.FrontLeft:F2} FR={sensors.FrontRight:F2} " +
+                $"leftWall={leftWall} rightWall={rightWall}");
 
             return angleDeg;
         }
@@ -497,29 +516,81 @@ namespace WpfApp1
         /// </summary>
         private float SelectAvoidanceDirection(SensorData sensors)
         {
-            // Жёсткие запреты по сырым датчикам
-            bool leftBlocked = sensors.FrontLeft < 0.30f || sensors.Left < 0.40f;
-            bool rightBlocked = sensors.FrontRight < 0.30f || sensors.Right < 0.40f;
+            double leftClearance = sensors.Left * 0.3 + sensors.FrontLeft * 0.7;
+            double rightClearance = sensors.Right * 0.3 + sensors.FrontRight * 0.7;
 
-            // Чем ближе препятствие впереди — тем круче нужен поворот.
-            // F = 0.4 (Medium) -> 40°; F = 0.1 (Near) -> 70°
-            float urgency = Math.Clamp((0.4f - sensors.Front) / 0.3f, 0f, 1f); // 0..1
-            float sharpAngle = 40f + 30f * urgency;   // 40°..70°
+            bool leftSideBlocked = sensors.Left < 0.15 && sensors.FrontLeft < 0.30;
+            bool rightSideBlocked = sensors.Right < 0.15 && sensors.FrontRight < 0.30;
 
-            if (leftBlocked && !rightBlocked) return sharpAngle;
-            if (rightBlocked && !leftBlocked) return -sharpAngle;
-            if (leftBlocked && rightBlocked) return 0f;
+            float urgency = Math.Clamp((0.5f - sensors.Front) / 0.4f, 0f, 1f);
+            float sharpAngle = 50f + 25f * urgency;
 
-            double leftClearance = Math.Min(
-                sensors.Left * 0.7 + sensors.FrontLeft * 0.3,
-                sensors.FrontLeft * 1.15);
-            double rightClearance = Math.Min(
-                sensors.Right * 0.7 + sensors.FrontRight * 0.3,
-                sensors.FrontRight * 1.15);
+            // --- Гистерезис ---
+            if (_avoidActive && _avoidDirection != 0f)
+            {
+                bool chosenSideBlocked =
+                    (_avoidDirection < 0 && (leftClearance < 0.25 || leftSideBlocked)) ||
+                    (_avoidDirection > 0 && (rightClearance < 0.25 || rightSideBlocked));
 
-            if (rightClearance >= leftClearance)
-                return sharpAngle;
-            return -sharpAngle;
+                bool otherSideMuchBetter =
+                    (_avoidDirection < 0 && rightClearance > leftClearance + 0.30) ||
+                    (_avoidDirection > 0 && leftClearance > rightClearance + 0.30);
+
+                bool currentSideTight =
+                    (_avoidDirection < 0 && leftClearance < 0.30) ||
+                    (_avoidDirection > 0 && rightClearance < 0.30);
+
+                bool shouldReconsider = chosenSideBlocked ||
+                    (otherSideMuchBetter && currentSideTight);
+
+                if (!shouldReconsider)
+                {
+                    // НОВОЕ: если противоположная диагональ тесная — корпус близко
+                    // к препятствию с другой стороны. Усиливаем угол, чтобы быстрее уйти.
+                    // При dir=+1 (вправо) и FL<0.20 — слева препятствие близко к корпусу.
+                    float oppositeTight = 0f;
+                    if (_avoidDirection > 0 && sensors.FrontLeft < 0.20f)
+                        oppositeTight = (0.20f - sensors.FrontLeft) / 0.20f;  // 0..1
+                    else if (_avoidDirection < 0 && sensors.FrontRight < 0.20f)
+                        oppositeTight = (0.20f - sensors.FrontRight) / 0.20f;
+
+                    float boostedAngle = sharpAngle + 20f * oppositeTight;  // до +20°
+                    boostedAngle = Math.Min(boostedAngle, 85f);             // не больше 85°
+
+                    return _avoidDirection * boostedAngle;
+                }
+                _avoidActive = false;
+                _avoidDirection = 0f;
+            }
+
+            // --- Выбор стороны (без изменений) ---
+            const double margin = 0.08;
+            float chosen;
+
+            if (leftSideBlocked && !rightSideBlocked)
+                chosen = +1f;
+            else if (rightSideBlocked && !leftSideBlocked)
+                chosen = -1f;
+            else if (leftClearance > rightClearance + margin)
+                chosen = -1f;
+            else if (rightClearance > leftClearance + margin)
+                chosen = +1f;
+            else if (sensors.Left > sensors.Right + 0.05)
+                chosen = -1f;
+            else if (sensors.Right > sensors.Left + 0.05)
+                chosen = +1f;
+            else
+                chosen = (sensors.FrontLeft >= sensors.FrontRight) ? -1f : +1f;
+
+            _avoidDirection = chosen;
+            _avoidActive = true;
+
+            Debug.WriteLine(
+                $"AVOID: F={sensors.Front:F2} FL={sensors.FrontLeft:F2} FR={sensors.FrontRight:F2} " +
+                $"L={sensors.Left:F2} R={sensors.Right:F2} dir={chosen} angle={chosen * sharpAngle:F1} " +
+                $"LC={leftClearance:F2} RC={rightClearance:F2} LB={leftSideBlocked} RB={rightSideBlocked}");
+
+            return chosen * sharpAngle;
         }
 
         // Фаззификация всех датчиков
@@ -637,6 +708,12 @@ namespace WpfApp1
             {
                 float activation =
                     EvaluateRule(rule, sensors);
+
+                if (activation > 0f)
+                {
+                    Debug.WriteLine(
+                        $"Rule: {rule.Conclusion}, activation={activation:F3}");
+                }
 
                 // Если несколько правил приводят к одному выходному терму,
                 // объединяем их результаты с помощью операции MAX
