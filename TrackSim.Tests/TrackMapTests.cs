@@ -1,6 +1,6 @@
-using NUnit.Framework;
+﻿using NUnit.Framework;
 
-namespace WpfApp1.Tests;
+namespace TrackSim.Tests;
 
 public class TrackMapTests
 {

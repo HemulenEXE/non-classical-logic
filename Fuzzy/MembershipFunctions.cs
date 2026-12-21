@@ -1,4 +1,4 @@
-namespace WpfApp1.Fuzzy;
+﻿namespace TrackSim.Fuzzy;
 
 /// <summary>
 /// Функции принадлежности для нечётких множеств.

@@ -1,4 +1,4 @@
-namespace WpfApp1;
+﻿namespace TrackSim;
 
 internal readonly record struct TrackPoint(double X, double Y);
 

@@ -1,7 +1,7 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 
-namespace WpfApp1.Fuzzy;
+namespace TrackSim.Fuzzy;
 
 /// <summary>
 /// Двигатель нечёткого вывода (Mamdani).

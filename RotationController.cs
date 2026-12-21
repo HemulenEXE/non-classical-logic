@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System;
 using System.Diagnostics;
 
-namespace WpfApp1
+namespace TrackSim
 {
     internal class RotationController
     {

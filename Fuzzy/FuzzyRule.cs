@@ -1,6 +1,6 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
-namespace WpfApp1.Fuzzy;
+namespace TrackSim.Fuzzy;
 
 /// <summary>
 /// Правило вывода нечёткой логики (стиль Мамдани).

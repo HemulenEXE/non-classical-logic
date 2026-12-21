@@ -1,7 +1,7 @@
-using NUnit.Framework;
-using WpfApp1.Fuzzy;
+﻿using NUnit.Framework;
+using TrackSim.Fuzzy;
 
-namespace WpfApp1.Tests;
+namespace TrackSim.Tests;
 
 public class FuzzyCoreTests
 {

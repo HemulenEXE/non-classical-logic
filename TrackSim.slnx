@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TrackSim.csproj" />
+  <Project Path="TrackSim.Tests/TrackSim.Tests.csproj" />
+</Solution>

@@ -1,15 +1,16 @@
-<Window x:Class="WpfApp1.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:TrackSim"
+        x:Class="TrackSim.MainWindow"
         Title="Трубчатая трасса" Height="760" Width="1120"
         MinHeight="650" MinWidth="900"
-        Background="#0F172A" Foreground="#E2E8F0"
-        FontFamily="Segoe UI"
-        PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp">
+        Background="#0F172A" Foreground="#E2E8F0">
     <Window.Resources>
         <SolidColorBrush x:Key="PanelBrush" Color="#1E293B"/>
         <SolidColorBrush x:Key="MutedBrush" Color="#94A3B8"/>
-        <Style TargetType="Button">
+    </Window.Resources>
+    <Window.Styles>
+        <Style Selector="Button">
             <Setter Property="Padding" Value="14,10"/>
             <Setter Property="Background" Value="#334155"/>
             <Setter Property="Foreground" Value="#F8FAFC"/>
@@ -18,57 +19,42 @@
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Margin" Value="0,6,0,0"/>
             <Setter Property="Focusable" Value="False"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
         </Style>
-        <Style TargetType="ComboBox">
+        <Style Selector="ComboBox">
             <Setter Property="Padding" Value="8,6"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="Margin" Value="0,7,0,0"/>
-            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
         </Style>
-    </Window.Resources>
+    </Window.Styles>
 
-    <Grid Margin="20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
+    <Grid Margin="20" RowDefinitions="Auto,*,Auto">
         <StackPanel Margin="0,0,0,14">
             <TextBlock Text="Трубчатая трасса" FontSize="26" FontWeight="SemiBold"/>
             <TextBlock Text="Создайте маршрут, расставьте препятствия и протестируйте движение автомобиля от А до Б."
                        Foreground="{StaticResource MutedBrush}" FontSize="13" Margin="0,2,0,0"/>
         </StackPanel>
 
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="265"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
+        <Grid Grid.Row="1" ColumnDefinitions="265,*">
             <Border Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16" Margin="0,0,16,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <TextBlock Text="СИМУЛЯЦИЯ АВТОМОБИЛЯ" Foreground="{StaticResource MutedBrush}" FontSize="11"
                                    FontWeight="Bold" Margin="0,0,0,4"/>
                         <TextBlock Text="Режим управления" FontSize="13" Margin="0,6,0,0"/>
-                        <ComboBox x:Name="ControlModeComboBox" SelectedIndex="0" SelectionChanged="ControlModeComboBox_SelectionChanged">
+                        <ComboBox x:Name="ControlModeComboBox" SelectedIndex="0">
                             <ComboBoxItem Content="Нечёткий автопилот"/>
                             <ComboBoxItem Content="Ручное (WASD / Стрелки)"/>
                         </ComboBox>
                         <CheckBox x:Name="ShowSensorsCheckBox" Content="Показывать лучи датчиков" IsChecked="True"
-                                  Foreground="#E2E8F0" Margin="0,10,0,2" Focusable="False"
-                                  Checked="ShowSensorsCheckBox_Changed" Unchecked="ShowSensorsCheckBox_Changed"/>
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="8"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="StartStopButton" Grid.Column="0" Content="Старт" Background="#0284C7" Click="StartStopButton_Click"/>
-                            <Button Grid.Column="2" Content="На старт А" Click="ResetCarButton_Click"/>
+                                  Foreground="#E2E8F0" Margin="0,10,0,2" Focusable="False"/>
+                        <Grid Margin="0,4,0,0" ColumnDefinitions="*,8,*">
+                            <Button x:Name="StartStopButton" Grid.Column="0" Content="Старт" Background="#0284C7"
+                                    HorizontalAlignment="Stretch"/>
+                            <Button x:Name="ResetCarButton" Grid.Column="2" Content="На старт А"
+                                    HorizontalAlignment="Stretch"/>
                         </Grid>
-
                         <Separator Margin="0,14,0,12" Background="#475569"/>
                         <TextBlock Text="ГЕНЕРАЦИЯ" Foreground="{StaticResource MutedBrush}" FontSize="11"
                                    FontWeight="Bold" Margin="0,0,0,4"/>
@@ -77,18 +63,17 @@
                             <TextBlock x:Name="ObstaclePercentText" DockPanel.Dock="Right" Text="12%" FontWeight="SemiBold"
                                        VerticalAlignment="Center" Margin="8,0,0,0"/>
                             <Slider x:Name="ObstacleSlider" Minimum="0" Maximum="40" Value="12"
-                                    TickFrequency="5" IsSnapToTickEnabled="True" Focusable="False"
-                                    ValueChanged="ObstacleSlider_ValueChanged"/>
+                                    TickFrequency="5" IsSnapToTickEnabled="True" Focusable="False"/>
                         </DockPanel>
                         <TextBlock Text="Размер трассы" FontSize="13" Margin="0,10,0,0"/>
                         <DockPanel Margin="0,4,0,0">
                             <TextBlock x:Name="TrackSizePercentText" DockPanel.Dock="Right" Text="100%" FontWeight="SemiBold"
                                        VerticalAlignment="Center" Margin="8,0,0,0"/>
                             <Slider x:Name="TrackSizeSlider" Minimum="100" Maximum="300" Value="100"
-                                    TickFrequency="25" IsSnapToTickEnabled="True" Focusable="False"
-                                    ValueChanged="TrackSizeSlider_ValueChanged"/>
+                                    TickFrequency="25" IsSnapToTickEnabled="True" Focusable="False"/>
                         </DockPanel>
-                        <Button Content="Сгенерировать трассу" Background="#2563EB" Click="GenerateButton_Click"/>
+                        <Button x:Name="GenerateButton" Content="Сгенерировать трассу" Background="#2563EB"
+                                HorizontalAlignment="Stretch"/>
 
                         <Separator Margin="0,14,0,12" Background="#475569"/>
                         <TextBlock Text="РЕДАКТОР" Foreground="{StaticResource MutedBrush}" FontSize="11"
@@ -101,7 +86,8 @@
                             <ComboBoxItem Content="Переместить точку А"/>
                             <ComboBoxItem Content="Переместить точку Б"/>
                         </ComboBox>
-                        <Button Content="Проверить проходимость" Background="#059669" Click="CheckButton_Click"/>
+                        <Button x:Name="CheckButton" Content="Проверить проходимость" Background="#059669"
+                                HorizontalAlignment="Stretch"/>
 
                         <Separator Margin="0,14,0,12" Background="#475569"/>
                         <TextBlock Text="ОБОЗНАЧЕНИЯ" Foreground="{StaticResource MutedBrush}" FontSize="11"
@@ -115,11 +101,7 @@
 
             <Border Grid.Column="1" Background="#285943" BorderBrush="#334155" BorderThickness="1"
                     CornerRadius="12" Padding="14">
-                <Canvas x:Name="TrackCanvas" Background="#285943"
-                        SizeChanged="TrackCanvas_SizeChanged"
-                        MouseLeftButtonDown="TrackCanvas_MouseLeftButtonDown"
-                        MouseMove="TrackCanvas_MouseMove"
-                        MouseLeftButtonUp="TrackCanvas_MouseLeftButtonUp"/>
+                <local:TrackView x:Name="TrackCanvas" Background="#285943"/>
             </Border>
         </Grid>
 

@@ -1,4 +1,4 @@
-﻿namespace WpfApp1;
+﻿namespace TrackSim;
 
 internal sealed class VehiclePhysics
 {

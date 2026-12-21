@@ -1,6 +1,6 @@
-﻿using WpfApp1.Fuzzy;
+﻿using TrackSim.Fuzzy;
 using System.Diagnostics;
-namespace WpfApp1;
+namespace TrackSim;
 
 internal readonly record struct SensorRay(TrackPoint Start, TrackPoint End, double NormalizedDistance);
 

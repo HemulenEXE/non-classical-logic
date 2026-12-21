@@ -1,4 +1,4 @@
-namespace WpfApp1.Fuzzy;
+﻿namespace TrackSim.Fuzzy;
 
 /// <summary>
 /// Делегат функции принадлежности: принимает хрустящее значение, возвращает степень 0..1.
