@@ -29,8 +29,6 @@ public partial class MainWindow : Window
     private double _offsetX;
     private double _offsetY;
 
-    // Кэш геометрии дороги: пересчёт краёв с обрезкой петель дорог (O(n²)),
-    // поэтому выполняем его только при изменении дороги, а не каждый кадр
     private int _roadVersion;
     private int _cachedRoadVersion = -1;
     private IReadOnlyList<TrackPoint>? _cachedCenterline;
@@ -154,7 +152,7 @@ public partial class MainWindow : Window
             _pressedKeys.Add(e.Key);
             if (IsManualMode)
             {
-                e.Handled = true; // Чтобы стрелки не переключали элементы в ComboBox
+                e.Handled = true;
             }
         }
     }
@@ -207,7 +205,7 @@ public partial class MainWindow : Window
             TrackSizePercentText.Text = $"{(int)e.NewValue}%";
         }
 
-        if (StatusText is null) return; // Окно ещё инициализируется
+        if (StatusText is null) return;
 
         GenerateTrack($"Размер трассы: {(int)e.NewValue}%. Трасса пересоздана.");
     }
@@ -242,7 +240,7 @@ public partial class MainWindow : Window
                 _roadVersion++;
                 TrackCanvas.CaptureMouse();
                 DrawMap();
-                StatusText.Text = "Ведите мышью, чтобы нарисовать дорогу от А к Б.";
+                StatusText.Text = "Ведите мышью, чтобы нарисовать дорогу от А к Б. Отпустите кнопку — дорога подключится к Б.";
                 break;
             case 3:
                 if (_map.MoveStart(point.Value))
@@ -283,24 +281,33 @@ public partial class MainWindow : Window
     {
         if (_isDrawingRoad && _draftRoad is not null)
         {
-            _map.SetRoad(_draftRoad);
+            _map.SetRoad(_draftRoad.Skip(1));
             _roadVersion++;
             _draftRoad = null;
             _isDrawingRoad = false;
             TrackCanvas.ReleaseMouseCapture();
             ResetCarToStart();
-            InvalidatePath("Дорога обновлена: острые углы сглажены, пересечения границ устранены.");
+            InvalidatePath("Дорога обновлена. Если прямой путь к Б пересекал нарисованное — хвост дороги обрезан до свободного соединения.");
         }
     }
 
+    /// <summary>
+    /// Добавляет точку в черновик. Во время рисования НЕ проверяет
+    /// пересечения с уже нарисованным — рисование свободное. Проверки
+    /// выполняются только при отпускании мыши, в BuildRoadPoints.
+    /// </summary>
     private bool AddDraftPoint(TrackPoint point)
     {
-        // Ограничиваем точку картой сразу, чтобы полотно не выходило
-        // за границы ещё во время рисования, и запрещаем самопересечения
         point = _map.ClampToMap(point);
-        if (_draftRoad is null || TrackMap.Distance(_draftRoad[^1], point) < 8 ||
-            TrackMap.Distance(_map.Start, point) < 8 || TrackMap.Distance(_map.Finish, point) < 8 ||
-            !TrackMap.CanAppendRoadPoint(_draftRoad, point))
+        if (_draftRoad is null) return false;
+
+        // Слишком близко к последней точке — дребезг мыши, молча игнорируем
+        if (TrackMap.Distance(_draftRoad[^1], point) < 8) return false;
+
+        // Точки вплотную к А/Б не добавляем: соединение с Б делается
+        // автоматически при отпускании, а промежуточная точка у Б создала бы петлю
+        if (TrackMap.Distance(_map.Start, point) < 8 ||
+            TrackMap.Distance(_map.Finish, point) < 8)
         {
             return false;
         }
@@ -382,7 +389,7 @@ public partial class MainWindow : Window
     {
         foreach (var ray in rays)
         {
-            var isHit = ray.NormalizedDistance < 0.99; // Реальное попадание в препятствие или борт
+            var isHit = ray.NormalizedDistance < 0.99;
             var isClose = ray.NormalizedDistance < 0.35;
             var rayColor = isClose
                 ? Color.FromArgb(190, 248, 113, 113)
@@ -401,7 +408,6 @@ public partial class MainWindow : Window
             };
             TrackCanvas.Children.Add(line);
 
-            // Точку на конце луча рисуем только если луч реально упёрся в границу или препятствие
             if (isHit)
             {
                 AddCircle(ray.End, 3.0, rayColor, Colors.Transparent, 0);
@@ -410,7 +416,6 @@ public partial class MainWindow : Window
     }
     private void DrawCar()
     {
-        // 1. Отрисовка 4 колёс (передние визуально поворачиваются на SteerAngle)
         const double wheelLength = 10.0;
         const double wheelWidth = 4.5;
         foreach (var (center, angle, isFront) in _car.GetWheels())
@@ -433,11 +438,10 @@ public partial class MainWindow : Window
             Canvas.SetTop(wheelRect, screenCenter.Y - wheelRect.Height / 2);
             TrackCanvas.Children.Add(wheelRect);
         }
-        // 2. Отрисовка кузова автомобиля (с подсветкой коллизии)
         var carCenter = ToScreen(_car.Position);
         var bodyFill = _car.IsColliding
-        ? Color.FromRgb(239, 68, 68)   // Ярко-красный при столкновении
-        : Color.FromRgb(59, 130, 246); // Синий в норме
+        ? Color.FromRgb(239, 68, 68)
+        : Color.FromRgb(59, 130, 246);
         var bodyStroke = _car.IsColliding
         ? Color.FromRgb(254, 202, 202)
         : Color.FromRgb(15, 23, 42);
@@ -457,7 +461,6 @@ public partial class MainWindow : Window
         Canvas.SetLeft(body, carCenter.X - body.Width / 2);
         Canvas.SetTop(body, carCenter.Y - body.Height / 2);
         TrackCanvas.Children.Add(body);
-        // 3. Лобовое стекло (показывает, где перед у машины)
         var windshieldOffset = new TrackPoint(
         _car.Position.X + Math.Cos(_car.Heading) * (VehiclePhysics.Length * 0.2),
         _car.Position.Y + Math.Sin(_car.Heading) * (VehiclePhysics.Length * 0.2));
@@ -477,6 +480,7 @@ public partial class MainWindow : Window
         Canvas.SetTop(windshield, wsCenter.Y - windshield.Height / 2);
         TrackCanvas.Children.Add(windshield);
     }
+
     private IReadOnlyList<TrackPoint> GetDisplayedCenterline()
     {
         if (_draftRoad is null)
@@ -484,10 +488,9 @@ public partial class MainWindow : Window
             return _map.Centerline;
         }
 
-        // Предпросмотр во время рисования строится той же сглаженной
-        // геометрией (минимальный радиус, безопасное замыкание к Б),
-        // что и финальная дорога — без изломов и петель на границах
-        return _map.BuildRoadPoints(_draftRoad.Skip(1));
+        // Предпросмотр: все нарисованные точки, без проверок пересечений,
+        // без принудительного подключения к Б и без обрезки.
+        return _map.BuildDraftPreview(_draftRoad.Skip(1));
     }
 
     private void AddPolyline(IReadOnlyList<TrackPoint> points, Color color, double worldThickness, bool dashed = false)
@@ -566,5 +569,4 @@ public partial class MainWindow : Window
         Canvas.SetTop(label, screenPoint.Y - markerSize / 2);
         TrackCanvas.Children.Add(label);
     }
-
 }

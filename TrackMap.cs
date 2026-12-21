@@ -64,10 +64,6 @@ internal sealed class TrackMap
         _centerline.Add(Start);
 
         var y = Height / 2;
-        // Количество изгибов масштабируется вместе с размером карты:
-        // большая трасса получается длиннее и извилистее, а не просто растянутой.
-        // Амплитуда изгиба ограничена шагом по X, чтобы повороты оставались
-        // плавными и полотно не перекрывало само себя на больших картах.
         var bendCount = Math.Max(4, (int)Math.Round(8 * Width / 1000d));
         var xSpacing = (Finish.X - Start.X) / (bendCount + 1);
         var maxYStep = Math.Max(20, (int)Math.Round(Math.Min(Height * 0.11, xSpacing * 0.6)));
@@ -81,9 +77,9 @@ internal sealed class TrackMap
 
         _centerline.Add(Finish);
 
-        // Сглаживаем осевую до дуг минимального радиуса: плавная разметка
-        // без изломов и границы полотна без петель на резких поворотах
-        var smoothedCenterline = SmoothRoad(new List<TrackPoint>(_centerline));
+        // Сгенерированная дорога строится строго — с обрезкой петель
+        // при сглаживании, чтобы полотно гарантированно не пересекалось
+        var smoothedCenterline = SmoothRoad(new List<TrackPoint>(_centerline), trimOnSelfIntersection: true);
         _centerline.Clear();
         _centerline.AddRange(smoothedCenterline);
         _obstacles.Clear();
@@ -113,9 +109,14 @@ internal sealed class TrackMap
     }
 
     /// <summary>
-    /// Строит полную осевую дороги от А до Б из нарисованных точек:
-    /// фильтрация, безопасное замыкание к точке Б и сглаживание.
-    /// Используется и для предпросмотра во время рисования, и для фиксации.
+    /// Строит полную осевую дороги от А до Б из нарисованных точек.
+    /// Во время рисования точки принимаются свободно; здесь выполняется
+    /// «причёсывание»:
+    ///   1) устранение самопересечений нарисованной дороги (петли
+    ///      схлопываются в точку пересечения, лишние вершины удаляются);
+    ///   2) подключение Finish — если прямой отрезок до Б пересекает
+    ///      дорогу, отбрасываем хвостовые точки до свободного соединения;
+    ///   3) сглаживание без дополнительной обрезки.
     /// </summary>
     public IReadOnlyList<TrackPoint> BuildRoadPoints(IEnumerable<TrackPoint> drawnPoints)
     {
@@ -123,48 +124,138 @@ internal sealed class TrackMap
         foreach (var drawnPoint in drawnPoints)
         {
             var point = ClampToMap(drawnPoint);
-            if (Distance(points[^1], point) >= 6 && Distance(point, Finish) >= 6 &&
-                CanAppendRoadPoint(points, point))
+            if (Distance(points[^1], point) >= 6 && Distance(point, Finish) >= 6)
             {
                 points.Add(point);
             }
         }
 
-        // Подключаем точку Б: если замыкающий сегмент пересекает или
-        // перекрывает уже нарисованную дорогу, отбрасываем хвостовые точки
+        // 1. Устраняем самопересечения нарисованной дороги
+        points = TrimCenterlineSelfIntersections(points);
+
+        // 2. Подключаем точку Б: если прямой отрезок до Б мешает
+        //    нарисованной дороге — отбрасываем последние точки
         while (points.Count > 1 && !CanAppendRoadPoint(points, Finish))
         {
             points.RemoveAt(points.Count - 1);
         }
         points.Add(Finish);
 
-        return SmoothRoad(points);
+        // 3. Сглаживание. Вход уже без самопересечений, поэтому
+        //    дополнительная обрезка при сглаживании не нужна.
+        return SmoothRoad(points, trimOnSelfIntersection: false);
+    }
+
+    /// <summary>
+    /// Предпросмотр во время рисования: все нарисованные точки
+    /// принимаются без проверок пересечений, без принудительного
+    /// подключения к Б и без обрезки.
+    /// </summary>
+    public IReadOnlyList<TrackPoint> BuildDraftPreview(IEnumerable<TrackPoint> drawnPoints)
+    {
+        var points = new List<TrackPoint> { Start };
+        foreach (var drawnPoint in drawnPoints)
+        {
+            var point = ClampToMap(drawnPoint);
+            if (Distance(points[^1], point) >= 6)
+            {
+                points.Add(point);
+            }
+        }
+
+        return SmoothRoad(points, trimOnSelfIntersection: false);
+    }
+
+    /// <summary>
+    /// Устраняет самопересечения ломаной: при пересечении несоседних
+    /// сегментов петля схлопывается в точку пересечения, вершины между
+    /// пересекающимися сегментами удаляются. Конечные точки сохраняются.
+    /// Проверяются пересечения как с более поздними, так и с более
+    /// ранними сегментами.
+    /// </summary>
+    private static List<TrackPoint> TrimCenterlineSelfIntersections(List<TrackPoint> points)
+    {
+        if (points.Count < 4) return points;
+
+        var result = new List<TrackPoint>(points);
+        var i = 0;
+        while (i < result.Count - 1)
+        {
+            var cut = -1;
+            for (var j = 0; j < result.Count - 1; j++)
+            {
+                // Пропускаем соседние сегменты (общие вершины)
+                if (j == i || j == i - 1 || j == i + 1) continue;
+                if (SegmentsIntersect(result[i], result[i + 1], result[j], result[j + 1]))
+                {
+                    cut = j;
+                    break;
+                }
+            }
+
+            if (cut < 0)
+            {
+                i++;
+                continue;
+            }
+
+            // Схлопываем петлю между i и cut в точку пересечения
+            var intersection = LineIntersection(result[i], result[i + 1], result[cut], result[cut + 1]);
+            var lo = Math.Min(i, cut);
+            var hi = Math.Max(i, cut);
+            result[lo + 1] = intersection;
+            result.RemoveRange(lo + 2, hi - lo - 1);
+            // Перепроверяем с начала схлопнутого участка
+            i = Math.Max(0, lo);
+        }
+
+        return result;
     }
 
     /// <summary>
     /// Сглаживает осевую: резкие изломы заменяются плавными дугами радиуса
-    /// не меньше MinimumCurveRadius, чтобы офсет-границы полотна не складывались
-    /// в петли и «рыбьи хвосты». Конечные точки остаются на месте.
+    /// не меньше MinimumCurveRadius.
+    /// trimOnSelfIntersection=true — страховка от петель, созданных
+    /// сглаживанием (используется для сгенерированных дорог).
+    /// trimOnSelfIntersection=false — сглаженные точки не выбрасываются
+    /// (используется для нарисованных дорог: вход уже очищен
+    /// TrimCenterlineSelfIntersections, а визуальные петли на границах
+    /// обрабатывает GetRoadEdge).
     /// </summary>
-    private List<TrackPoint> SmoothRoad(List<TrackPoint> points)
+    private List<TrackPoint> SmoothRoad(List<TrackPoint> points, bool trimOnSelfIntersection = true)
     {
-        if (points.Count < 3) return points;
+        if (points.Count < 3) return new List<TrackPoint>(points);
 
         var resampled = Resample(points, 6);
         var smoothed = EnforceMinimumRadius(resampled, MinimumCurveRadius);
 
-        // Страховка: не берём точки, которые после сглаживания
-        // создали бы пересечение или наложение полотна
-        var result = new List<TrackPoint> { smoothed[0] };
         for (var i = 1; i < smoothed.Count - 1; i++)
         {
-            var point = ClampToMap(smoothed[i]);
-            if (CanAppendRoadPoint(result, point))
+            smoothed[i] = ClampToMap(smoothed[i]);
+        }
+
+        var result = new List<TrackPoint> { smoothed[0] };
+        var truncated = false;
+        for (var i = 1; i < smoothed.Count - 1; i++)
+        {
+            if (!trimOnSelfIntersection)
             {
-                result.Add(point);
+                result.Add(smoothed[i]);
+                continue;
+            }
+
+            if (!truncated && CanAppendRoadPoint(result, smoothed[i], checkProximity: false))
+            {
+                result.Add(smoothed[i]);
+            }
+            else
+            {
+                truncated = true;
             }
         }
 
+        // Концы сохраняем: Start и последняя точка (Finish)
+        result[0] = points[0];
         result.Add(points[^1]);
         return result;
     }
@@ -203,8 +294,6 @@ internal sealed class TrackMap
         }
         else if (tailDistance > 1e-6)
         {
-            // Не создаём слишком короткий хвостовой сегмент — он дал бы
-            // ложный всплеск кривизны на стыке
             result[^1] = points[^1];
         }
 
@@ -214,13 +303,12 @@ internal sealed class TrackMap
     /// <summary>
     /// Итеративно сглаживает участки, где локальный радиус кривизны меньше
     /// заданного: локальное биномиальное сглаживание «растаскивает» угол
-    /// по дуге, пока кривизна не станет допустимой. Прямые и пологие
-    /// участки не изменяются, концы ломаной неподвижны.
+    /// по дуге, пока кривизна не станет допустимой.
     /// </summary>
     private static List<TrackPoint> EnforceMinimumRadius(List<TrackPoint> points, double minimumRadius)
     {
         var current = points;
-        for (var iteration = 0; iteration < 800; iteration++)
+        for (var iteration = 0; iteration < 2000; iteration++)
         {
             var needsSmoothing = new bool[current.Count];
             var any = false;
@@ -256,9 +344,6 @@ internal sealed class TrackMap
         return current;
     }
 
-    /// <summary>
-    /// Радиус окружности, описанной вокруг трёх соседних точек (локальная кривизна).
-    /// </summary>
     private static double LocalCurveRadius(TrackPoint a, TrackPoint b, TrackPoint c)
     {
         var twiceArea = Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X));
@@ -343,13 +428,10 @@ internal sealed class TrackMap
 
             if (Math.Abs(cross) < 1e-6 && dot > 0)
             {
-                // Прямой участок или конец дороги — одна смещённая точка
                 edge.Add(Offset(vertex, n1, side * RoadHalfWidth));
             }
             else if (cross * side > 0)
             {
-                // Внутренняя сторона поворота: подрезаем смещённые сегменты
-                // до точки их пересечения, чтобы край не образовывал петель
                 var mx = n1.X + n2.X;
                 var my = n1.Y + n2.Y;
                 var miterLength = Math.Sqrt(mx * mx + my * my);
@@ -361,7 +443,6 @@ internal sealed class TrackMap
                 else
                 {
                     var cosHalf = Math.Sqrt(Math.Max(0.05, (1 + dot) / 2));
-                    // Miter limit: пик не длиннее двух полуширин дороги
                     var magnitude = Math.Min(RoadHalfWidth / cosHalf, RoadHalfWidth * 2);
                     edge.Add(new TrackPoint(
                         vertex.X + mx / miterLength * magnitude * side,
@@ -370,8 +451,6 @@ internal sealed class TrackMap
             }
             else
             {
-                // Внешняя сторона поворота: дуга вокруг вершины,
-                // как круглое соединение толстой линии полотна
                 var sweep = Math.Atan2(cross, dot);
                 var startAngle = Math.Atan2(n1.Y, n1.X);
                 var steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 8)));
@@ -386,7 +465,7 @@ internal sealed class TrackMap
         }
 
         // Финальная обрезка возможных петель офсет-кривой
-        return TrimSelfIntersections(edge);
+        return TrimEdgeSelfIntersections(edge);
     }
 
     /// <summary>
@@ -394,7 +473,7 @@ internal sealed class TrackMap
     /// при пересечении несоседних сегментов петля схлопывается
     /// в точку пересечения, лишние вершины удаляются.
     /// </summary>
-    private static List<TrackPoint> TrimSelfIntersections(List<TrackPoint> edge)
+    private static List<TrackPoint> TrimEdgeSelfIntersections(List<TrackPoint> edge)
     {
         var i = 0;
         while (i < edge.Count - 1)
@@ -466,7 +545,11 @@ internal sealed class TrackMap
                 var lateralOffset = -MaximumLateralOffset + lane * lateralStep;
                 var position = GetRoadPosition(distance, lateralOffset, cumulativeLengths);
                 positions[row, lane] = position;
-                safe[row, lane] = IsPositionSafe(position);
+                // Точка должна быть не только безопасна (не препятствие, не за
+                // границей карты), но и физически лежать на дорожном полотне:
+                // параметрическая сетка на самопересекающейся дороге может
+                // дать точку вне полотна
+                safe[row, lane] = IsPositionSafe(position) && IsPointOnRoad(position);
             }
         }
 
@@ -549,9 +632,23 @@ internal sealed class TrackMap
 
     private bool IsSegmentClear(TrackPoint start, TrackPoint end)
     {
+        // Проверяем, что отрезок не выходит за полотно: на резком
+        // повороте или петле сегмент между соседними точками сетки
+        // может «срезать» угол и пройти вне дороги
+        const int samples = 4;
+        for (var k = 1; k < samples; k++)
+        {
+            var t = k / (double)samples;
+            var mid = new TrackPoint(
+                start.X + (end.X - start.X) * t,
+                start.Y + (end.Y - start.Y) * t);
+            if (!IsPointOnRoad(mid)) return false;
+        }
+
         return _obstacles.All(obstacle =>
-        DistanceToSegment(obstacle.Center, start, end) > obstacle.Radius + VehicleHalfWidth);
+            DistanceToSegment(obstacle.Center, start, end) > obstacle.Radius + VehicleHalfWidth);
     }
+
     private TrackPoint GetRoadPosition(double distance, double lateralOffset, double[]? cumulativeLengths = null)
     {
         cumulativeLengths ??= GetCumulativeLengths();
@@ -608,12 +705,16 @@ internal sealed class TrackMap
         Math.Clamp(point.X, RoadHalfWidth + 2, Width - RoadHalfWidth - 2),
         Math.Clamp(point.Y, RoadHalfWidth + 2, Height - RoadHalfWidth - 2));
     }
+
     /// <summary>
-    /// Проверяет, можно ли продолжить рисуемую дорогу точкой candidate:
-    /// новый сегмент не должен пересекать уже нарисованные участки и не должен
-    /// прижимать полотно к дальним участкам дороги (иначе границы пересекутся).
+    /// Проверяет, можно ли подключить candidate к дороге points:
+    /// новый отрезок не пересекает нарисованную дорогу и не проходит
+    /// вплотную к её далёким по длине пути участкам.
+    /// Используется для подключения Finish в BuildRoadPoints
+    /// и для страховки сгенерированных дорог в SmoothRoad.
     /// </summary>
-    public static bool CanAppendRoadPoint(IReadOnlyList<TrackPoint> points, TrackPoint candidate)
+    public static bool CanAppendRoadPoint(IReadOnlyList<TrackPoint> points, TrackPoint candidate,
+        bool checkProximity = true)
     {
         if (points.Count == 0) return true;
         var last = points[^1];
@@ -631,14 +732,14 @@ internal sealed class TrackMap
             var start = points[i - 1];
             var end = points[i];
             var isAdjacent = i == points.Count - 1;
+
             if (!isAdjacent && SegmentsIntersect(last, candidate, start, end))
             {
                 return false;
             }
 
-            // Близкие по длине пути участки могут лежать рядом (обычный поворот),
-            // но дальние участки не должны перекрываться коридором дороги
-            if (totalLength - lengths[i] > RoadWidth * Math.PI / 2 &&
+            if (checkProximity &&
+                totalLength - lengths[i] > RoadWidth * Math.PI / 2 &&
                 SegmentDistance(last, candidate, start, end) < RoadWidth)
             {
                 return false;
@@ -648,9 +749,6 @@ internal sealed class TrackMap
         return true;
     }
 
-    /// <summary>
-    /// Пересекаются ли отрезки (включая касание и коллинеарное наложение).
-    /// </summary>
     public static bool SegmentsIntersect(TrackPoint a1, TrackPoint a2, TrackPoint b1, TrackPoint b2)
     {
         var d1 = Cross(b1, b2, a1);
