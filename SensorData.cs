@@ -1,17 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿namespace TrackSim;
 
-namespace TrackSim
+internal class SensorData
 {
-    internal class SensorData
-    {
-        public float Left { get; set; }
-        public float FrontLeft { get; set; }
-        public float Front { get; set; }
-        public float FrontRight { get; set; }
-        public float Right { get; set; }
-    }
+    public float Left { get; set; }             // -85°
+    public float FrontLeftOuter { get; set; }   // -50°
+    public float FrontLeftInner { get; set; }   // -22°
+    public float Front { get; set; }            //   0°
+    public float FrontRightInner { get; set; }  // +22°
+    public float FrontRightOuter { get; set; }  // +50°
+    public float Right { get; set; }            // +85°
 }
